@@ -118,6 +118,20 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class LianRunnerDesktop {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle handle, System.Text.StringBuilder path, uint count, uint flags);
+    public static string NormalizeFile(string path) {
+        using (var stream=System.IO.File.Open(Environment.ExpandEnvironmentVariables(path),System.IO.FileMode.Open,System.IO.FileAccess.Read,System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete)) {
+            var text=new System.Text.StringBuilder(512);
+            uint n=GetFinalPathNameByHandleW(stream.SafeFileHandle,text,(uint)text.Capacity,0);
+            if(n>=text.Capacity) {
+                text.Capacity=(int)n+1;
+                n=GetFinalPathNameByHandleW(stream.SafeFileHandle,text,(uint)text.Capacity,0);
+            }
+            if(n==0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return text.ToString();
+        }
+    }
     [DllImport("user32.dll", SetLastError=true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll", SetLastError=true)] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadCursorW(IntPtr module, IntPtr id);
@@ -176,7 +190,25 @@ function Run-Install {
     $shell = New-Object -ComObject WScript.Shell
     try {
         $link = $shell.CreateShortcut($shortcut)
-        if (!(Test-Path -LiteralPath $link.TargetPath) -or !$link.Arguments.Contains((Join-Path $runtime 'ChooseSize.ps1'))) { throw 'The desktop shortcut does not open the installed control panel.' }
+        $launcher = [Environment]::ExpandEnvironmentVariables($link.TargetPath)
+        $arguments = $link.Arguments
+        $scriptMatch = [regex]::Match($arguments, '(?i)(?:^|\s)-File\s+"(?<file>[^"]+)"\s*$')
+        $expectedScript = Join-Path $runtime 'ChooseSize.ps1'
+        if (![IO.File]::Exists($launcher) -or !$scriptMatch.Success) {
+            throw "Invalid desktop shortcut. Target=[$launcher] Arguments=[$arguments] ExpectedScript=[$expectedScript]"
+        }
+        $actualScript = [Environment]::ExpandEnvironmentVariables($scriptMatch.Groups['file'].Value)
+        $allowedLaunchers = @($powershell, (Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe')) |
+            Where-Object { [IO.File]::Exists($_) } | ForEach-Object { [LianRunnerDesktop]::NormalizeFile($_) }
+        if ([LianRunnerDesktop]::NormalizeFile($launcher) -notin $allowedLaunchers -or
+            ![IO.File]::Exists($actualScript) -or [LianRunnerDesktop]::NormalizeFile($actualScript) -ne [LianRunnerDesktop]::NormalizeFile($expectedScript)) {
+            throw "Desktop shortcut points elsewhere. Target=[$launcher] Arguments=[$arguments] ExpectedScript=[$expectedScript]"
+        }
+        if (!$limitation) {
+            # Launch the actual shortcut command with only a noninteractive window
+            # check appended. Both 8.3 and long paths can name the same executable.
+            Invoke-Native $launcher ($arguments + ' -CheckOnly')
+        }
     } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
     return $runtime
 }
