@@ -27,6 +27,7 @@ VIAddVersionKey /LANG=1033 "ProductVersion" "${RELEASE}"
 VIAddVersionKey /LANG=1033 "CompanyName" "volcano2306"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "volcano2306"
 
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(DirectoryIntro)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -35,6 +36,8 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "volcano2306"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+LangString DirectoryIntro ${LANG_ENGLISH} "Choose where to install LIAN-MOUSE. Non-commercial use only. You may modify and share the project under the terms in LICENSE.txt."
+LangString DirectoryIntro ${LANG_SIMPCHINESE} "选择 LIAN-MOUSE 的安装位置。本项目仅限非商业用途，可按许可条款修改和分享。完整许可随程序保存在 LICENSE.txt 中。"
 LangString Busy ${LANG_ENGLISH} "A LIAN-MOUSE installation is already running."
 LangString Busy ${LANG_SIMPCHINESE} "另一个 LIAN-MOUSE 安装或卸载操作正在进行。"
 LangString BadPath ${LANG_ENGLISH} "Choose a folder where you can create files. Setup will preserve unrelated files."
@@ -193,10 +196,12 @@ Section "LIAN-MOUSE" Main
   CreateDirectory "$ActualDir"
   IfErrors noaccess
   StrCpy $Staged 1
-  !insertmacro ExtractPayload "$ActualDir"
-  ClearErrors
   WriteINIStr "$ActualDir\.lian-mouse.ini" "Package" "Owner" "${OWNER}"
   IfErrors noaccess
+  WriteINIStr "$ActualDir\.lian-mouse.ini" "Package" "IncludesLicense" "1"
+  IfErrors noaccess
+  !insertmacro ExtractPayload "$ActualDir"
+  ClearErrors
   SetOutPath "$ActualDir"
   CreateShortCut "$PLUGINSDIR\new-link.lnk" "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "$ActualDir\ChooseSize.ps1"' "$ActualDir\app.ico" 0 SW_SHOWNORMAL "" "LIAN-MOUSE"
   IfErrors noaccess

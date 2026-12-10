@@ -23,6 +23,13 @@ trap cleanup EXIT
 test "$(readlink "$mount/Applications")" = /Applications
 ditto "$mount/LIAN-MOUSE.app" "$app"
 cmp "$app/Contents/Resources/LIAN-MOUSE.cape" LIAN-MOUSE.cape
+cmp "$project/LICENSE" "$mount/LICENSE.txt"
+cmp "$project/LICENSE" "$app/Contents/Resources/LICENSE.txt"
+python3 - "$project/LICENSE" LIAN-MOUSE.cape <<'PY'
+from pathlib import Path
+import plistlib, sys
+assert plistlib.loads(Path(sys.argv[2]).read_bytes())["LIANUsageNotice"] == Path(sys.argv[1]).read_text(encoding="utf-8")
+PY
 test -s "$app/Contents/Resources/Preview.html"
 plutil -lint "$app/Contents/Info.plist" LIAN-MOUSE.cape
 codesign --verify --deep --strict "$app"

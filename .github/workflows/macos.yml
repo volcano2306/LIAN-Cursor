@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'LICENSE'
       - 'src/macos/**'
       - 'src/app/Color/**'
       - 'src/installer/app.ico'

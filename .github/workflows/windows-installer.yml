@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'LIAN-MOUSE-Setup.exe'
+      - 'LICENSE'
       - 'src/app/**'
       - 'src/installer/**'
       - 'tests/Test-Installer.ps1'

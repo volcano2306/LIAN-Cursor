@@ -166,6 +166,7 @@ def build(archive):
             cursors[identifier] = definition
     return {
         "Author": "volcano2306", "CapeName": "LIAN-MOUSE", "CapeVersion": 1.0,
+        "LIANUsageNotice": (Path(__file__).resolve().parents[2] / "LICENSE").read_text(encoding="utf-8"),
         "Identifier": "com.github.volcano2306.lian-mouse", "Version": 2.0,
         "MinimumVersion": 2.0, "HiDPI": True, "Cloud": False, "Cursors": cursors,
     }

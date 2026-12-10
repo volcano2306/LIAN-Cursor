@@ -12,6 +12,8 @@ res="$contents/Resources"
 mkdir -p "$res" "$contents/MacOS" "$contents/Helpers"
 cp "$src/Info.plist" "$contents/"
 cp "$src/Mousecape-LICENSE.txt" "$res/"
+cp "$src/../../LICENSE" "$res/LICENSE.txt"
+cp "$res/LICENSE.txt" "$stage/LICENSE.txt"
 python3 "$src/build-theme.py" "$res/LIAN-MOUSE.cape" --preview "$res/Preview.png"
 python3 "$src/build-preview.py" "$res/LIAN-MOUSE.cape" "$res/Preview.html"
 

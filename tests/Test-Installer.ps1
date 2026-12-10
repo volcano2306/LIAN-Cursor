@@ -37,6 +37,11 @@ function Compare-Payload([string]$root) {
         $count++
     }
     if ($count -lt 45) { throw 'Both cursor packs and their controller scripts are required.' }
+    $sourceLicense = Join-Path $PSScriptRoot '..\LICENSE'
+    $installedLicense = Join-Path $actual 'LICENSE.txt'
+    if (![IO.File]::Exists($installedLicense) -or (Get-FileHash -LiteralPath $sourceLicense).Hash -ne (Get-FileHash -LiteralPath $installedLicense).Hash) {
+        throw 'The installed copyright and non-commercial use notice differs from the repository notice.'
+    }
     return $actual
 }
 
