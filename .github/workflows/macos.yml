@@ -6,6 +6,7 @@ on:
       - 'src/macos/**'
       - 'src/app/Color/**'
       - 'src/installer/app.ico'
+      - 'tests/Mac-VisibleCursor.m'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
 permissions:

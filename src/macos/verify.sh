@@ -4,6 +4,7 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || {
   echo "Use a disposable GitHub-hosted macOS runner for this test." >&2; exit 2;
 }
+project="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$1"
 shasum -a 256 -c SHA256SUMS.txt
 hdiutil verify LIAN-MOUSE-macOS.dmg
@@ -24,17 +25,40 @@ ditto "$mount/LIAN-MOUSE.app" "$app"
 cmp "$app/Contents/Resources/LIAN-MOUSE.cape" LIAN-MOUSE.cape
 plutil -lint "$app/Contents/Info.plist" LIAN-MOUSE.cape
 codesign --verify --deep --strict "$app"
-lipo -verify_arch arm64 x86_64 "$cli"
-lipo -verify_arch arm64 x86_64 "$app/Contents/Helpers/engine"
+lipo "$cli" -verify_arch arm64 x86_64
+lipo "$app/Contents/Helpers/engine" -verify_arch arm64 x86_64
 "$cli" --check
 "$cli" --check-ui
 check_state() {
   "$cli" --status | python3 -c 'import json,sys; state=json.load(sys.stdin); target=int(sys.argv[1]); assert state["enabled"] is bool(target) and (not target or state["size"] == target), state' "$1"
 }
 check_state 0
+xcrun clang -fobjc-arc -framework Cocoa -framework CoreGraphics "$project/tests/Mac-VisibleCursor.m" -o "$work/probe"
+observable=true
+probe() {
+  "$work/probe" "$@" && return 0
+  local result=$?
+  if [[ $result == 77 ]]; then
+    observable=false
+    echo "::warning::This graphical session could not observe the displayed cursor during $1."
+    echo "The displayed cursor could not be observed during $1 on this runner." >> "$GITHUB_STEP_SUMMARY"
+    return 0
+  fi
+  return "$result"
+}
+probe baseline "$work/before.plist"
 for points in 40 16 128; do
   "$cli" --apply "$points"
   check_state "$points"
+  if [[ $points == 40 && $observable == true ]]; then
+    probe themed "$work/before.plist" "$app/Contents/Resources/LIAN-MOUSE.cape"
+  fi
 done
 "$cli" --restore
 check_state 0
+if [[ $observable == true ]]; then
+  probe restored "$work/before.plist"
+  if [[ $observable == true ]]; then
+    echo "The foreground window displayed the themed arrow, text, link, open hand and closed hand, and restored their original images." >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi
