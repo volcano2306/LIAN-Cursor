@@ -1,0 +1,46 @@
+name: macOS application
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/macos/**'
+      - 'src/app/Color/**'
+      - 'src/installer/app.ico'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build the offline Universal application and disk image
+        run: bash src/macos/build.sh "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: LIAN-MOUSE-macOS
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          compression-level: 0
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: LIAN-MOUSE-macOS
+          path: ${{ runner.temp }}/dist
+      - name: Mount the shipped image, verify, apply, resize and restore
+        run: bash src/macos/verify.sh "$RUNNER_TEMP/dist"
