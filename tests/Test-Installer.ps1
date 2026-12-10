@@ -187,29 +187,28 @@ function Run-Install {
     $extras = @(Get-ChildItem -LiteralPath $desktop -File -Filter '*.lnk' | Where-Object Name -notin $beforeShortcuts)
     if ($extras.Count -ne 1 -or $extras[0].Name -ne 'LIAN-MOUSE.lnk') { throw 'Expected exactly one new desktop shortcut.' }
     $runtime = Compare-Payload $installRoot
-    $shell = New-Object -ComObject WScript.Shell
+    # Explorer's ShellLink object preserves Unicode paths across code pages.
+    $shell = New-Object -ComObject Shell.Application
     try {
-        $link = $shell.CreateShortcut($shortcut)
-        $launcher = [Environment]::ExpandEnvironmentVariables($link.TargetPath)
+        $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($shortcut))
+        $link = $folder.ParseName([IO.Path]::GetFileName($shortcut)).GetLink
+        $target = $link.Path
         $arguments = $link.Arguments
-        $scriptMatch = [regex]::Match($arguments, '(?i)(?:^|\s)-File\s+"(?<file>[^"]+)"\s*$')
-        $expectedScript = Join-Path $runtime 'ChooseSize.ps1'
-        if (![IO.File]::Exists($launcher) -or !$scriptMatch.Success) {
-            throw "Invalid desktop shortcut. Target=[$launcher] Arguments=[$arguments] ExpectedScript=[$expectedScript]"
-        }
-        $actualScript = [Environment]::ExpandEnvironmentVariables($scriptMatch.Groups['file'].Value)
-        $allowedLaunchers = @($powershell, (Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe')) |
-            Where-Object { [IO.File]::Exists($_) } | ForEach-Object { [LianRunnerDesktop]::NormalizeFile($_) }
-        if ([LianRunnerDesktop]::NormalizeFile($launcher) -notin $allowedLaunchers -or
-            ![IO.File]::Exists($actualScript) -or [LianRunnerDesktop]::NormalizeFile($actualScript) -ne [LianRunnerDesktop]::NormalizeFile($expectedScript)) {
-            throw "Desktop shortcut points elsewhere. Target=[$launcher] Arguments=[$arguments] ExpectedScript=[$expectedScript]"
-        }
-        if (!$limitation) {
-            # Launch the actual shortcut command with only a noninteractive window
-            # check appended. Both 8.3 and long paths can name the same executable.
-            Invoke-Native $launcher ($arguments + ' -CheckOnly')
-        }
     } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
+    $launcher = [Environment]::ExpandEnvironmentVariables($target)
+    $scriptMatch = [regex]::Match($arguments, '(?i)(?:^|\s)-File\s+"(?<file>[^"]+)"\s*$')
+    $expectedScript = Join-Path $runtime 'ChooseSize.ps1'
+    if (![IO.File]::Exists($launcher) -or !$scriptMatch.Success) {
+        throw "Invalid desktop shortcut. Target=[$launcher] Arguments=[$arguments] ExpectedScript=[$expectedScript]"
+    }
+    $actualScript = [Environment]::ExpandEnvironmentVariables($scriptMatch.Groups['file'].Value)
+    $allowedLaunchers = @($powershell, (Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe')) |
+        Where-Object { [IO.File]::Exists($_) } | ForEach-Object { [LianRunnerDesktop]::NormalizeFile($_) }
+    if ([LianRunnerDesktop]::NormalizeFile($launcher) -notin $allowedLaunchers -or
+        ![IO.File]::Exists($actualScript) -or [LianRunnerDesktop]::NormalizeFile($actualScript) -ne [LianRunnerDesktop]::NormalizeFile($expectedScript)) {
+        throw "Desktop shortcut points elsewhere. Target=[$launcher] Arguments=[$arguments] ExpectedScript=[$expectedScript]"
+    }
+    if (!$limitation) { Invoke-Native $launcher ($arguments + ' -CheckOnly') }
     return $runtime
 }
 
