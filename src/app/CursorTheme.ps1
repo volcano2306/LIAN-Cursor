@@ -49,7 +49,7 @@ namespace LianMouse {
         static extern IntPtr LoadImageW(IntPtr module, string file, uint type, int width, int height, uint flags);
         [DllImport("user32.dll", SetLastError=true)] static extern bool SetSystemCursor(IntPtr cursor,uint id);
         [DllImport("user32.dll")] static extern bool DestroyCursor(IntPtr cursor);
-        [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr cursor,out IconInfo info);
+        [DllImport("user32.dll", SetLastError=true)] static extern bool GetIconInfo(IntPtr cursor,out IconInfo info);
         [DllImport("gdi32.dll")] static extern int GetObjectW(IntPtr bmp,int bytes,out Bitmap bitmap);
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
         [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -71,15 +71,28 @@ namespace LianMouse {
                 return baseWidth>0 && displayWidth>0 ? (int)Math.Round(size*(double)displayWidth/baseWidth) : size;
             } finally {if(prev!=IntPtr.Zero)SetThreadDpiAwarenessContext(prev);}
         }
+        public static string WidthFailure {get;private set;}
+        static bool ReadBitmap(IntPtr handle,out Bitmap bitmap) {
+            bitmap=new Bitmap();
+            return handle!=IntPtr.Zero && GetObjectW(handle,Marshal.SizeOf(typeof(Bitmap)),out bitmap)>0 &&
+                   bitmap.width>0 && bitmap.height>0;
+        }
         public static int SharedWidth(int id) {
             IntPtr h=LoadCursorW(IntPtr.Zero,new IntPtr(id));
-            IconInfo info; Bitmap bmp;
-            if(h==IntPtr.Zero || !GetIconInfo(h,out info))return 0;
+            IconInfo info;
+            WidthFailure=null;
+            if(h==IntPtr.Zero){WidthFailure="LoadCursorW: "+Marshal.GetLastWin32Error();return 0;}
+            if(!GetIconInfo(h,out info)){WidthFailure="GetIconInfo: "+Marshal.GetLastWin32Error();return 0;}
             try {
-                IntPtr image=info.color!=IntPtr.Zero?info.color:info.mask;
-                if(GetObjectW(image,Marshal.SizeOf(typeof(Bitmap)),out bmp)<=0)return 0;
-                int height=info.color!=IntPtr.Zero?bmp.height:bmp.height/2;
-                return bmp.width==height ? bmp.width : 0;
+                Bitmap color, mask;
+                // Scaling around the hotspot can round the two axes differently.
+                if(ReadBitmap(info.color,out color) && Math.Abs(color.width-color.height)<=1)return color.width;
+                if(ReadBitmap(info.mask,out mask)) {
+                    int height=info.color==IntPtr.Zero ? mask.height/2 : mask.height;
+                    if(Math.Abs(mask.width-height)<=1)return mask.width;
+                }
+                WidthFailure="GetObjectW: color "+color.width+"x"+color.height+", mask "+mask.width+"x"+mask.height;
+                return 0;
             } finally {
                 if(info.color!=IntPtr.Zero)DeleteObject(info.color);
                 if(info.mask!=IntPtr.Zero)DeleteObject(info.mask);
@@ -174,7 +187,9 @@ function Confirm-LiveRoles($paths,[int]$pixels) {
         for($attempt=0;$attempt -lt 4;$attempt++) {
             [LianMouse.ControlNative]::SetThemedRole($id,$file,$sourcePixels,$creationDpi)
             $actual=[LianMouse.ControlNative]::DisplaySharedWidth($id)
-            if ($actual -le 0) {break}
+            if ($actual -le 0) {
+                throw "无法读取 $role 的共享光标尺寸（$([LianMouse.ControlNative]::WidthFailure)）。"
+            }
             $matched=if ($small) {
                 [Math]::Round($actual*$base/32.0,[MidpointRounding]::AwayFromZero) -eq $pixels
             } else { [Math]::Abs($actual-$expectedShared) -le 1 }

@@ -1,12 +1,14 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$PayloadDir = (Join-Path $PSScriptRoot '..\app'),
-    [string]$OutputDir = (Join-Path $PSScriptRoot 'out'),
+    [string]$PayloadDir,
+    [string]$OutputDir,
     [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.0',
     [string]$Compiler = 'makensis.exe'
 )
 $ErrorActionPreference = 'Stop'
+if (!$PayloadDir) { $PayloadDir = Join-Path $PSScriptRoot '..\app' }
+if (!$OutputDir) { $OutputDir = Join-Path $PSScriptRoot 'out' }
 $payload = (Resolve-Path -LiteralPath $PayloadDir).Path
 $output = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)).FullName
 $compilerPath = (Get-Command $Compiler -CommandType Application -ErrorAction Stop).Source
