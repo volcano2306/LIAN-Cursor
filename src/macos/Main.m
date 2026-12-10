@@ -96,6 +96,7 @@ static int CommandLine(NSArray<NSString *> *args) {
 @property(strong) NSButton *applyButton;
 @property(strong) NSButton *restoreButton;
 @property(strong) NSButton *aliasButton;
+@property(strong) NSButton *previewButton;
 @property(strong) NSNumber *activeSize;
 @property BOOL busy;
 @property BOOL enabled;
@@ -146,7 +147,9 @@ static NSView *Spacer(void) {
     titles.orientation = NSUserInterfaceLayoutOrientationVertical;
     titles.alignment = NSLayoutAttributeLeading;
     titles.spacing = 3;
-    NSStackView *header = Row(@[titles, Spacer()]);
+    self.previewButton = [NSButton buttonWithTitle:@"预览光标" target:self action:@selector(openPreview:)];
+    self.previewButton.bezelStyle = NSBezelStyleInline;
+    NSStackView *header = Row(@[titles, Spacer(), self.previewButton]);
     NSString *preview = [NSBundle.mainBundle pathForResource:@"Preview" ofType:@"png"];
     NSImage *image = preview ? [[NSImage alloc] initWithContentsOfFile:preview] : nil;
     if (image) {
@@ -230,6 +233,12 @@ static NSView *Spacer(void) {
 }
 
 - (void)restore:(id)sender { [self runAction:@[@"restore"] size:nil]; }
+
+- (void)openPreview:(id)sender {
+    NSURL *file = [NSBundle.mainBundle URLForResource:@"Preview" withExtension:@"html"];
+    if (!file || ![NSWorkspace.sharedWorkspace openURL:file])
+        [self alert:@"未能打开光标预览" detail:@"请确认已复制完整的 LIAN-MOUSE 应用，并已设置默认浏览器。"];
+}
 
 - (void)runAction:(NSArray<NSString *> *)action size:(NSNumber *)size {
     if (self.busy) return;
@@ -334,10 +343,11 @@ int main(int argc, const char *argv[]) {
             [panel.window.contentView layoutSubtreeIfNeeded];
             NSNumber *saved = PreferredSize();
             BOOL ready = panel.window && panel.applyButton.enabled && !panel.restoreButton.enabled &&
-                panel.aliasButton.enabled && panel.slider.enabled && [Sizes() count] == 18 &&
+                panel.aliasButton.enabled && panel.previewButton.enabled && panel.slider.enabled && [Sizes() count] == 18 &&
                 panel.slider.maxValue == 17 && [[panel selectedSize] isEqual:saved] &&
                 panel.applyButton.action == @selector(apply:) && panel.restoreButton.action == @selector(restore:) &&
-                panel.aliasButton.action == @selector(createAlias:) && panel.slider.frame.size.width > 100;
+                panel.aliasButton.action == @selector(createAlias:) && panel.previewButton.action == @selector(openPreview:) &&
+                [NSBundle.mainBundle URLForResource:@"Preview" withExtension:@"html"] && panel.slider.frame.size.width > 100;
             puts(ready ? "Mac settings window and 18 size stops verified." : "Mac settings window test failed.");
             return ready ? 0 : 1;
         }

@@ -13,6 +13,7 @@ mkdir -p "$res" "$contents/MacOS" "$contents/Helpers"
 cp "$src/Info.plist" "$contents/"
 cp "$src/Mousecape-LICENSE.txt" "$res/"
 python3 "$src/build-theme.py" "$res/LIAN-MOUSE.cape" --preview "$res/Preview.png"
+python3 "$src/build-preview.py" "$res/LIAN-MOUSE.cape" "$res/Preview.html"
 
 # The Windows icon already contains the project artwork as lossless PNGs.
 iconset="$work/AppIcon.iconset"

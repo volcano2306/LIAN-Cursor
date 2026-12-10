@@ -123,11 +123,18 @@ static NSDictionary *Observe(TestView *view, NSInteger index) {
     NSPoint windowPoint = [view convertPoint:local toView:nil];
     NSPoint screenPoint = [window convertPointToScreen:windowPoint];
     CGPoint cg = CGPointMake(screenPoint.x, NSMaxY(NSScreen.screens.firstObject.frame)-screenPoint.y);
-    if (CGWarpMouseCursorPosition(cg) != kCGErrorSuccess) return nil;
+    CGError warp = CGWarpMouseCursorPosition(cg);
+    if (warp != kCGErrorSuccess) { fprintf(stderr,"Role %ld: cursor move failed (%d).\n", (long)index, warp); return nil; }
     Pump(.10);
     NSPoint actual = NSEvent.mouseLocation;
-    if (hypot(actual.x-screenPoint.x, actual.y-screenPoint.y) > 2) return nil;
-    if (!NSApp.isActive || !window.isKeyWindow || !(window.occlusionState & NSWindowOcclusionStateVisible)) return nil;
+    if (hypot(actual.x-screenPoint.x, actual.y-screenPoint.y) > 2) {
+        fprintf(stderr, "Role %ld: mouse did not reach the test window.\n", (long)index); return nil;
+    }
+    if (!NSApp.isActive || !window.isKeyWindow || !(window.occlusionState & NSWindowOcclusionStateVisible)) {
+        fprintf(stderr, "Role %ld: application active=%d key=%d window visible=%d.\n", (long)index,
+            NSApp.isActive, window.isKeyWindow, !!(window.occlusionState & NSWindowOcclusionStateVisible));
+        return nil;
+    }
     // Warping creates no motion event. Deliver an ordinary mouseMoved event
     // only to this app. The shape is selected by its normal AppKit view.
     view.receivedRole = -1;
@@ -136,7 +143,9 @@ static NSDictionary *Observe(TestView *view, NSInteger index) {
         context:nil eventNumber:1 clickCount:0 pressure:0];
     [NSApp postEvent:event atStart:NO];
     Pump(.20);
-    if (view.receivedRole != index) return nil;
+    if (view.receivedRole != index) {
+        fprintf(stderr, "Role %ld: view received role %ld.\n", (long)index, (long)view.receivedRole); return nil;
+    }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     // Apple's currentSystemCursor returns the WindowServer's displayed
@@ -145,7 +154,10 @@ static NSDictionary *Observe(TestView *view, NSInteger index) {
     Pump(.12);
     NSDictionary *second = Sample(NSCursor.currentSystemCursor);
 #pragma clang diagnostic pop
-    return first && second && Distance(first, second) < .012 && HotspotError(first, second) < .025 ? second : nil;
+    if (first && second && Distance(first, second) < .012 && HotspotError(first, second) < .025) return second;
+    fprintf(stderr, "Role %ld: currentSystemCursor samples readable=%d/%d, image distance=%.3f.\n",
+        (long)index, first != nil, second != nil, Distance(first, second));
+    return nil;
 }
 
 static int Probe(NSArray<NSString *> *args) {
@@ -180,7 +192,7 @@ static int Probe(NSArray<NSString *> *args) {
         NSInteger last = (NSInteger)view.roles.count-1;
         NSDictionary *control = Sample(sentinel), *observedControl = Observe(view, last);
         if (!observedControl || !control || Distance(control, observedControl) > .085 || HotspotError(control, observedControl) > .08) {
-            fprintf(stderr, "Cannot observe a known foreground calibration cursor in this session.\n"); return 77;
+            fprintf(stderr, "Cannot observe foreground calibration cursor (image error %.3f).\n", Distance(control, observedControl)); return 77;
         }
         NSMutableDictionary *captured = [NSMutableDictionary dictionary];
         BOOL match = YES;

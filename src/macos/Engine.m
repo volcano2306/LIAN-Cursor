@@ -15,6 +15,7 @@ typedef CGError (*Register)(int, const char *, bool, bool, CGSize, CGPoint, NSUI
 static CopyNamed copyNamed;
 static CopyNumber copyNumber;
 static Register registerCursor;
+static CGError (*removeNamed)(int,const char *,bool);
 static int connection;
 
 static void fail(NSString *message) __attribute__((noreturn));
@@ -31,6 +32,7 @@ static void connectToDesktop(void) {
     copyNamed = dlsym(RTLD_DEFAULT, "CGSCopyRegisteredCursorImages");
     copyNumber = dlsym(RTLD_DEFAULT, "CoreCursorCopyImages");
     registerCursor = dlsym(RTLD_DEFAULT, "CGSRegisterCursorWithImages");
+    removeNamed = dlsym(RTLD_DEFAULT, "CGSRemoveRegisteredCursor");
     if (!mainConnection || !copyNamed || !registerCursor)
         fail(@"此 macOS 版本缺少读取或设置系统光标所需的接口。");
     [NSApplication sharedApplication];
@@ -201,25 +203,41 @@ static NSString *fingerprint(NSDictionary *role) {
     return [[NSData dataWithBytes:digest length:sizeof(digest)] base64EncodedStringWithOptions:0];
 }
 
-static NSDictionary *setRole(NSString *key, NSDictionary *role) {
+static NSString *geometry(NSDictionary *role) {
+    if (!role) return @"无";
+    return [NSString stringWithFormat:@"%@×%@，热点 (%@,%@)，%@ 帧/%@ 秒，%lu 个图像",role[@"PointsWide"],role[@"PointsHigh"],role[@"HotSpotX"],role[@"HotSpotY"],role[@"FrameCount"],role[@"FrameDuration"],(unsigned long)[role[@"Representations"] count]];
+}
+
+static NSDictionary *registerRole(NSString *key, NSDictionary *role, BOOL globally) {
     NSMutableArray *images = [NSMutableArray array];
     for (NSData *data in role[@"Representations"]) [images addObject:decode(data)];
     CGSize size = CGSizeMake([role[@"PointsWide"] doubleValue],[role[@"PointsHigh"] doubleValue]);
     CGPoint hot = CGPointMake([role[@"HotSpotX"] doubleValue],[role[@"HotSpotY"] doubleValue]);
     NSUInteger frames = [role[@"FrameCount"] unsignedIntegerValue];
     int seed = 0;
-    CGError err = registerCursor(connection,key.UTF8String,true,true,size,hot,frames,[role[@"FrameDuration"] doubleValue],(__bridge CFArrayRef)images,&seed);
-    if (err) fail([NSString stringWithFormat:@"macOS 拒绝设置光标 %@（%d）。",key,(int)err]);
+    CGError err = registerCursor(connection,key.UTF8String,globally,true,size,hot,frames,[role[@"FrameDuration"] doubleValue],(__bridge CFArrayRef)images,&seed);
+    if (err) fail([NSString stringWithFormat:@"macOS 拒绝设置 %@（%d；%@）。",key,(int)err,geometry(role)]);
     NSDictionary *live = readRole(key);
     if (!live || [live[@"FrameCount"] unsignedIntegerValue] != frames || fabs([live[@"PointsWide"] doubleValue]-size.width) > .51 ||
         fabs([live[@"PointsHigh"] doubleValue]-size.height) > .51 || fabs([live[@"HotSpotX"] doubleValue]-hot.x) > 1 ||
-        fabs([live[@"HotSpotY"] doubleValue]-hot.y) > 1) fail([NSString stringWithFormat:@"系统未确认光标 %@ 的尺寸、热点或帧数。",key]);
+        fabs([live[@"HotSpotY"] doubleValue]-hot.y) > 1) fail([NSString stringWithFormat:@"%@ 读回应为 %@，实际为 %@。",key,geometry(role),geometry(live)]);
     NSData *actual = sample(live), *expected = sample(role);
     const unsigned char *a = actual.bytes, *b = expected.bytes;
     NSUInteger difference = 0;
     for (NSUInteger i=0; i<actual.length; i++) difference += abs((int)a[i]-(int)b[i]);
     if (difference > 8 * actual.length) fail([NSString stringWithFormat:@"系统读回的 %@ 图案与设置不符。",key]);
     return live;
+}
+
+// Some macOS beach balls can be read but cannot be registered again, even
+// using their own original data. Prove restoration under a private name on
+// this connection before allowing any change to the system beach ball.
+static BOOL canRestoreWait(NSDictionary *role) {
+    if (!role || [role[@"FrameCount"] integerValue] > 24 || !removeNamed) return NO;
+    NSString *name = [@"com.volcano2306.lian-mouse.probe." stringByAppendingString:NSUUID.UUID.UUIDString];
+    @try { registerRole(name,role,NO); return YES; }
+    @catch (NSException *error) { return NO; }
+    @finally { removeNamed(connection,name.UTF8String,false); }
 }
 
 static NSURL *stateFile;
@@ -242,7 +260,7 @@ static void putBack(NSDictionary *roles) {
     NSMutableArray *errors = [NSMutableArray array];
     for (NSString *key in ordered(roles)) {
         @try {
-            if (![fingerprint(readRole(key)) isEqual:fingerprint(roles[key])]) setRole(key,roles[key]);
+            if (![fingerprint(readRole(key)) isEqual:fingerprint(roles[key])]) registerRole(key,roles[key],YES);
         }
         @catch (NSException *e) { [errors addObject:e.reason]; }
     }
@@ -266,6 +284,25 @@ static void change(NSDictionary *state, NSDictionary *theme, double points) {
     NSDictionary *owned = state[@"owned"] ?: @{};
     NSMutableDictionary *before = [NSMutableDictionary dictionary], *originals = [NSMutableDictionary dictionary];
     NSMutableDictionary *desired = [NSMutableDictionary dictionary], *installed = [NSMutableDictionary dictionary];
+    if (theme) {
+        NSMutableDictionary *available = [theme mutableCopy];
+        // On Tahoe the older names remain readable but can be immutable. Only
+        // the S variants supply AppKit's live arrow and text cursor there.
+        if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26) {
+            if (theme[@"com.apple.coregraphics.ArrowS"] && readRole(@"com.apple.coregraphics.ArrowS"))
+                [available removeObjectForKey:@"com.apple.coregraphics.Arrow"];
+            if (theme[@"com.apple.coregraphics.IBeamS"] && readRole(@"com.apple.coregraphics.IBeamS"))
+                [available removeObjectsForKeys:@[@"com.apple.coregraphics.IBeam",@"com.apple.coregraphics.IBeamXOR"]];
+        }
+        NSString *wait = @"com.apple.coregraphics.Wait";
+        if (theme[wait] && !canRestoreWait(state[@"originals"][wait] ?: readRole(wait))) {
+            // Keep the protected system beach ball and display the monkey on
+            // the application's busy role, which supports animated artwork.
+            available[@"com.apple.cursor.4"] = theme[wait];
+            [available removeObjectForKey:wait];
+        }
+        theme = available;
+    }
     // Leave an externally replaced role untouched on restore. On a new apply
     // it becomes that role's new baseline. An unreadable role is never changed.
     NSSet *keys = [NSSet setWithArray:[owned.allKeys arrayByAddingObjectsFromArray:theme.allKeys ?: @[]]];
@@ -289,7 +326,7 @@ static void change(NSDictionary *state, NSDictionary *theme, double points) {
     saveState(journal);
     @try {
         for (NSString *key in ordered(desired)) {
-            NSDictionary *live = setRole(key,desired[key]);
+            NSDictionary *live = registerRole(key,desired[key],YES);
             if (theme[key]) installed[key] = fingerprint(live);
         }
         saveState(@{@"owned":installed, @"originals":originals, @"size":@(points)});

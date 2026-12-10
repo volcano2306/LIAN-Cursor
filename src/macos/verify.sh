@@ -23,6 +23,7 @@ trap cleanup EXIT
 test "$(readlink "$mount/Applications")" = /Applications
 ditto "$mount/LIAN-MOUSE.app" "$app"
 cmp "$app/Contents/Resources/LIAN-MOUSE.cape" LIAN-MOUSE.cape
+test -s "$app/Contents/Resources/Preview.html"
 plutil -lint "$app/Contents/Info.plist" LIAN-MOUSE.cape
 codesign --verify --deep --strict "$app"
 lipo "$cli" -verify_arch arm64 x86_64

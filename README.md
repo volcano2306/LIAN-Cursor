@@ -7,10 +7,12 @@
 ## Mac 安装
 
 1. 登录有仓库读取权限的 GitHub 账号，下载并打开 **LIAN-MOUSE-macOS.dmg**，把 **LIAN-MOUSE** 拖入「应用程序」或个人「应用程序」文件夹。
-2. 从安装位置打开应用，点「启用光标」。默认 40 点，在 2 倍视网膜屏上对应 80 个屏幕像素。应用提供 16–128 点共 18 档，并可创建桌面替身。
+2. 从安装位置打开应用，点「启用光标」。默认 40 点，在 2 倍视网膜屏上对应 80 个屏幕像素。应用提供 16–128 点共 18 档，并可创建桌面替身。点「预览光标」可离线查看动效、试按抓手。
 3. 点「恢复原光标」可撤销更改。要卸载，先恢复，再把应用和自己创建的替身移到废纸篓。重新登录或系统重置光标后，可再次打开应用启用。
 
-Mac 版内置彩色图案，无需另装光标管理器。系统繁忙时使用的彩球以及某些应用自行绘制的指针取决于 macOS 和应用。安装包包含 Intel 和 Apple 芯片两个版本的可执行代码，最低为 macOS 15。本版尚未获 Apple 公证，首次打开可能受到系统安全策略限制。已有 Mousecape 的用户也可以导入[独立主题文件](https://github.com/volcano2306/LIAN-mouse/releases/download/macos-v1.0.0/LIAN-MOUSE.cape)。[Apple 的应用安全说明](https://support.apple.com/zh-cn/102445)
+Mac 版内置彩色图案，无需另装光标管理器。遇到无法原样恢复的系统等待彩球时，应用会保留彩球，把敲鼓小猴用在应用繁忙指针上。自行绘制指针的应用可能使用自己的样式。
+
+安装包支持 Intel 和 Apple 芯片，最低为 macOS 15。本版尚未获 Apple 公证，首次打开可能受到系统安全策略限制。已有 Mousecape 的用户也可以导入[独立主题文件](https://github.com/volcano2306/LIAN-mouse/releases/download/macos-v1.0.0/LIAN-MOUSE.cape)。[Apple 的应用安全说明](https://support.apple.com/zh-cn/102445)
 
 ### 交给你的智能体安装 Mac 版
 
