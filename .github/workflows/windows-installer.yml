@@ -1,0 +1,31 @@
+name: Windows installer
+
+on:
+  push:
+    paths:
+      - 'LIAN-MOUSE-Setup.exe'
+      - 'src/app/**'
+      - 'src/installer/**'
+      - 'tests/Test-Installer.ps1'
+      - '.github/workflows/windows-installer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Check out the submitted installer and sources
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the offline payload in the submitted EXE
+        run: .\tests\Test-Installer.ps1 -Mode Archive -Installer .\LIAN-MOUSE-Setup.exe -Payload .\src\app
+      - name: Install, reinstall and uninstall in a clean Windows profile
+        run: .\tests\Test-Installer.ps1 -Mode Lifecycle -Installer .\LIAN-MOUSE-Setup.exe -Payload .\src\app

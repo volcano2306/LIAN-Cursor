@@ -1,5 +1,14 @@
-*.cmd text eol=crlf
+* text=auto
 *.ps1 text eol=crlf
-preview.html text linguist-generated=true
+*.nsi text eol=lf
+*.md text eol=lf
+*.css text eol=lf
+*.html text eol=lf linguist-generated=true
+*.yml text eol=lf
 *.cur binary
 *.ani binary
+*.ico binary
+*.png binary
+*.gif binary
+*.zip binary
+*.exe binary

@@ -1,0 +1,212 @@
+﻿#requires -Version 5.1
+[CmdletBinding()]
+param([switch]$CheckOnly)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName PresentationFramework
+
+function Start-CursorCommand([ValidateSet('GetState','Install','Restore')][string]$Action,[int]$Size,
+                            [ValidateSet('Inverted','Color')][string]$Mode) {
+    $backend = Join-Path $PSScriptRoot 'CursorTheme.ps1'
+    if (-not [IO.File]::Exists($backend)) { throw '找不到同目录的 CursorTheme.ps1。' }
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $start.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' +
+        $backend + '" -Action ' + $Action + ' -Json'
+    if ($Action -eq 'Install') { $start.Arguments += ' -Size ' + $Size + ' -Mode ' + $Mode }
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardError = $true
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $child = [Diagnostics.Process]::Start($start)
+    [pscustomobject]@{
+        Action = $Action
+        Process = $child
+        Output = $child.StandardOutput.ReadToEndAsync()
+        ErrorText = $child.StandardError.ReadToEndAsync()
+    }
+}
+
+function Read-CursorResult($request) {
+    try {
+        $request.Process.WaitForExit()
+        $output = $request.Output.GetAwaiter().GetResult().Trim()
+        $reason = $request.ErrorText.GetAwaiter().GetResult().Trim()
+        if ($request.Process.ExitCode -ne 0) {
+            if ($reason) { throw $reason }
+            if ($output) { throw $output }
+            throw ('管理脚本退出，错误码 ' + $request.Process.ExitCode + '。')
+        }
+        $result = ConvertFrom-Json -InputObject $output
+        if ($result.Enabled -isnot [bool] -or $result.Size -le 0 -or -not $result.AvailableSizes -or
+            $result.DefaultSizes.Count -ne $result.AvailableSizes.Count -or $result.Mode -notin 'Color','Inverted') {
+            throw '管理脚本返回的光标状态不完整。'
+        }
+        return $result
+    } finally { $request.Process.Dispose() }
+}
+
+try {
+    $state = Read-CursorResult (Start-CursorCommand GetState)
+    [int[]]$sizes = $state.AvailableSizes
+    [int[]]$defaults = $state.DefaultSizes
+    $defaultSize = if ($state.PreferredSize -in $sizes) { [int]$state.PreferredSize } else { 80 }
+    $nearest = $sizes | Sort-Object { [Math]::Abs($_ - $defaultSize) }, { $_ } | Select-Object -First 1
+
+    [xml]$layout = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LIAN-MOUSE" Width="370" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Background="White"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style x:Key="RailButton" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <StackPanel Margin="24,21,24,20">
+    <TextBlock x:Name="ThemeStatus" Margin="0,0,0,16" FontWeight="SemiBold"/>
+    <TextBlock Text="光标样式"/>
+    <ComboBox x:Name="StyleChoice" Margin="0,6,0,16" Padding="8,5" AutomationProperties.Name="光标样式">
+      <ComboBoxItem Tag="Color" Content="彩色兼容 · 黑色箭头配白边"/>
+      <ComboBoxItem Tag="Inverted" Content="反色箭头 · 随背景变色"/>
+    </ComboBox>
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Right" x:Name="SizeText" FontWeight="SemiBold"/>
+      <TextBlock Text="光标大小"/>
+    </DockPanel>
+    <Slider x:Name="SizeSlider" Height="42" Margin="0,4,0,0" Minimum="0"
+            SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True"
+            IsMoveToPointEnabled="True" AutomationProperties.Name="光标大小">
+      <Slider.Template><ControlTemplate TargetType="Slider">
+        <Grid Background="Transparent">
+          <Border Height="4" Margin="12,0" VerticalAlignment="Center" CornerRadius="2"
+                  Background="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"/>
+          <Track x:Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                 Value="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Value, Mode=TwoWay}">
+            <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource RailButton}"/></Track.DecreaseRepeatButton>
+            <Track.Thumb>
+              <Thumb Width="24" Height="12" Focusable="False">
+                <Thumb.Template><ControlTemplate TargetType="Thumb">
+                  <Border x:Name="Knob" Background="#6C6C6C" CornerRadius="4"/>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Knob" Property="Background" Value="#595959"/></Trigger>
+                    <Trigger Property="IsDragging" Value="True"><Setter TargetName="Knob" Property="Background" Value="#454545"/></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Knob" Property="Background" Value="#ABABAB"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate></Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+            <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource RailButton}"/></Track.IncreaseRepeatButton>
+          </Track>
+        </Grid>
+      </ControlTemplate></Slider.Template>
+    </Slider>
+    <TextBlock x:Name="Problem" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#982C2C"
+               Margin="0,0,0,10"/>
+    <DockPanel Margin="0,5,0,0" LastChildFill="False">
+      <Button x:Name="RestoreButton" DockPanel.Dock="Left" Padding="12,5" Content="恢复原光标"/>
+      <Button x:Name="ApplyButton" DockPanel.Dock="Right" IsDefault="True" Padding="17,5"/>
+    </DockPanel>
+  </StackPanel>
+</Window>
+'@
+    $reader = [Xml.XmlNodeReader]::new($layout)
+    try { $window = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Close() }
+    $iconPath=Join-Path $PSScriptRoot 'app.ico'
+    if ([IO.File]::Exists($iconPath)) {
+        $stream=[IO.File]::OpenRead($iconPath)
+        try {
+            $window.Icon=[Windows.Media.Imaging.BitmapFrame]::Create($stream,[Windows.Media.Imaging.BitmapCreateOptions]::None,[Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+        } finally {$stream.Dispose()}
+    }
+    $slider = $window.FindName('SizeSlider')
+    $styleChoice = $window.FindName('StyleChoice')
+    $styleChoice.SelectedIndex = if (!$state.PreferredSize -or $state.Mode -eq 'Color') { 0 } else { 1 }
+    $caption = $window.FindName('SizeText')
+    $button = $window.FindName('ApplyButton')
+    $restore = $window.FindName('RestoreButton')
+    $restore.IsEnabled = $state.Enabled
+    $applyText=if ($state.Enabled) {'应用'} else {'启用光标'}
+    $button.Content=$applyText
+    $window.FindName('ThemeStatus').Text=if ($state.Enabled) {'主题已启用'} else {'主题已关闭'}
+    $problem = $window.FindName('Problem')
+    $slider.Maximum = $sizes.Count - 1
+    $slider.Value = [Array]::IndexOf($sizes, [int]$nearest)
+    $showSizes={
+        $i=[int]$slider.Value
+        $caption.Text = "图案 $($sizes[$i]) · 系统默认 $($defaults[$i]) 像素"
+    }
+    & $showSizes
+    $slider.Add_ValueChanged($showSizes)
+    if ($CheckOnly) {
+        [void]$slider.ApplyTemplate()
+        $track = $slider.Template.FindName('PART_Track',$slider)
+        if (-not $track -or -not $track.Thumb) { throw '光标尺寸滑块模板无效。' }
+        [pscustomobject]@{ Title=$window.Title; AvailableSizes=$sizes; Selected=[int]$nearest; DefaultSelected=$defaults[[int]$slider.Value]; Mode=$styleChoice.SelectedItem.Tag
+            ThumbWidth=$track.Thumb.Width; ThumbHeight=$track.Thumb.Height; Enabled=$state.Enabled; RestoreAvailable=$restore.IsEnabled } | ConvertTo-Json -Compress
+        return
+    }
+
+    $script:pendingCommand = $null
+    $timer = [Windows.Threading.DispatcherTimer]::new()
+    $timer.Interval = [TimeSpan]::FromMilliseconds(100)
+    $timer.Add_Tick({
+        if (-not $script:pendingCommand.Process.HasExited) { return }
+        $timer.Stop()
+        try {
+            $result = Read-CursorResult $script:pendingCommand
+            if ($script:pendingCommand.Action -eq 'Restore') {
+                if ($result.Enabled) {throw 'Windows 仍在使用 LIAN-MOUSE。'}
+            } elseif (-not $result.Enabled -or $result.Size -ne $sizes[[int]$slider.Value] -or
+                     $result.DefaultSize -ne $defaults[[int]$slider.Value] -or $result.Mode -ne $styleChoice.SelectedItem.Tag) {
+                throw 'Windows 返回的光标样式或尺寸与所选项不一致。'
+            }
+            $script:pendingCommand = $null
+            $window.Close()
+        } catch {
+            $script:pendingCommand = $null
+            $problem.Text = $_.Exception.Message
+            $problem.Visibility = 'Visible'
+            $button.Content = $applyText
+            $restore.Content = '恢复原光标'
+            $restore.IsEnabled=$state.Enabled
+            $button.IsEnabled = $slider.IsEnabled = $styleChoice.IsEnabled = $true
+        }
+    })
+    $submit = {
+        param($sender,$eventArgs)
+        if ($script:pendingCommand) { return }
+        try {
+            if ($sender -eq $restore) {
+                $script:pendingCommand = Start-CursorCommand Restore
+                $restore.Content = '恢复中…'
+            } else {
+                $script:pendingCommand = Start-CursorCommand Install $sizes[[int]$slider.Value] $styleChoice.SelectedItem.Tag
+                $button.Content = '应用中…'
+            }
+            $button.IsEnabled = $restore.IsEnabled = $slider.IsEnabled = $styleChoice.IsEnabled = $false
+            $problem.Visibility = 'Collapsed'
+            $timer.Start()
+        } catch { $problem.Text=$_.Exception.Message; $problem.Visibility='Visible' }
+    }
+    $button.Add_Click($submit)
+    $restore.Add_Click($submit)
+    $window.Add_ContentRendered({ [void]$slider.Focus() })
+    $window.Add_Closing({ param($sender,$e) if ($script:pendingCommand) { $e.Cancel = $true } })
+    $window.Add_PreviewKeyDown({
+        param($sender,$e)
+        if ($e.Key -eq 'Escape' -and -not $script:pendingCommand) { $e.Handled = $true; $window.Close() }
+    })
+    [void]$window.ShowDialog()
+} catch {
+    if ($CheckOnly) { [Console]::Error.WriteLine($_.Exception.Message) }
+    else { [void][Windows.MessageBox]::Show($_.Exception.Message,'LIAN-MOUSE','OK','Error') }
+    exit 1
+}

@@ -1,0 +1,280 @@
+Unicode true
+ManifestDPIAware true
+RequestExecutionLevel user
+AllowSkipFiles off
+SetCompressor /SOLID lzma
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "x64.nsh"
+!include "${PAYLOAD_INCLUDE}"
+
+!define P "LIAN-MOUSE"
+!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE"
+!define OWNER "volcano2306.LIAN-MOUSE.7942e792"
+!define MUI_ICON "${PRODUCTICON}"
+!define MUI_UNICON "${PRODUCTICON}"
+Name "${P}"
+OutFile "${ARTIFACT}"
+InstallDir "$LOCALAPPDATA\Programs\LIAN-MOUSE"
+InstallDirRegKey HKCU "${KEY}" "InstallLocation"
+BrandingText "${P}"
+VIProductVersion "${RELEASE}.0"
+VIAddVersionKey /LANG=1033 "ProductName" "LIAN-MOUSE"
+VIAddVersionKey /LANG=1033 "FileDescription" "LIAN-MOUSE offline cursor installer"
+VIAddVersionKey /LANG=1033 "FileVersion" "${RELEASE}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${RELEASE}"
+VIAddVersionKey /LANG=1033 "CompanyName" "volcano2306"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "volcano2306"
+
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+LangString Busy ${LANG_ENGLISH} "A LIAN-MOUSE installation is already running."
+LangString Busy ${LANG_SIMPCHINESE} "另一个 LIAN-MOUSE 安装或卸载操作正在进行。"
+LangString BadPath ${LANG_ENGLISH} "Choose a folder where you can create files. Setup will preserve unrelated files."
+LangString BadPath ${LANG_SIMPCHINESE} "请选择有写入权限的文件夹，安装程序会保留已有的其他文件。"
+LangString Collision ${LANG_ENGLISH} "The destination contains a shortcut or uninstaller that belongs to another installation. Choose another location or rename the conflicting item."
+LangString Collision ${LANG_SIMPCHINESE} "目标位置已有其他安装创建的同名快捷方式或卸载程序。请更换安装位置或重命名冲突的项目。"
+LangString InstallError ${LANG_ENGLISH} "Setup could not apply the cursor theme. The previous installation has been kept. See Details for the system message."
+LangString InstallError ${LANG_SIMPCHINESE} "未能应用光标主题，已保留原安装。可在“显示详细信息”中查看系统错误。"
+LangString RestoreError ${LANG_ENGLISH} "Windows could not restore your previous cursor scheme. Your installation is still available."
+LangString RestoreError ${LANG_SIMPCHINESE} "Windows 未能恢复原光标方案，已保留现有安装，可稍后重试。"
+LangString UnknownInstall ${LANG_ENGLISH} "The registered installation does not match this uninstaller."
+LangString UnknownInstall ${LANG_SIMPCHINESE} "这个卸载程序与当前登记的安装位置不一致。"
+
+Var PsExe
+Var ActualDir
+Var OldRoot
+Var OldRuntime
+Var OldVersion
+Var Valid
+Var MutexHandle
+Var MovedLink
+Var MovedUninstaller
+Var HadLink
+Var HadUninstaller
+
+Var Staged
+
+!macro SharedInit PREFIX
+Function ${PREFIX}InitEnvironment
+  SetShellVarContext current
+  ${If} ${RunningX64}
+    SetRegView 64
+    StrCpy $PsExe "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${Else}
+    StrCpy $PsExe "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+  System::Call 'kernel32::CreateMutexW(p 0,i 0,w "Local\LIAN-MOUSE-Setup-7942e792")p.r0 ?e'
+  Pop $1
+  StrCpy $MutexHandle $0
+  ${If} $1 = 183
+    MessageBox MB_OK|MB_ICONINFORMATION "$(Busy)" /SD IDOK
+    SetErrorLevel 1618
+    Quit
+  ${EndIf}
+  ReadRegStr $OldRoot HKCU "${KEY}" "InstallLocation"
+  ReadRegStr $OldRuntime HKCU "${KEY}" "InstalledRuntime"
+  ReadRegStr $OldVersion HKCU "${KEY}" "DisplayVersion"
+  StrCpy $Valid "0"
+  ${If} $OldRoot != ""
+  ${AndIf} $OldRuntime != ""
+    ${GetParent} "$OldRuntime" $0
+    ${If} $0 == "$OldRoot\app"
+      ReadINIStr $1 "$OldRuntime\.lian-mouse.ini" "Package" "Owner"
+      ${If} $1 == "${OWNER}"
+        StrCpy $Valid "1"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro SharedInit ""
+!insertmacro SharedInit "un."
+
+Function .onInit
+  Call InitEnvironment
+  ${If} $OldRoot != ""
+  ${AndIf} $Valid != "1"
+    MessageBox MB_OK|MB_ICONSTOP "$(UnknownInstall)" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  Call un.InitEnvironment
+  ${If} $Valid != "1"
+  ${OrIf} $OldRoot != $INSTDIR
+    MessageBox MB_OK|MB_ICONSTOP "$(UnknownInstall)" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+FunctionEnd
+
+!macro Register ARoot ARuntime AVersion
+  WriteRegStr HKCU "${KEY}" "DisplayName" "${P}"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "${AVersion}"
+  WriteRegStr HKCU "${KEY}" "Publisher" "volcano2306"
+  WriteRegStr HKCU "${KEY}" "URLInfoAbout" "https://github.com/volcano2306/LIAN-MOUSE"
+  WriteRegStr HKCU "${KEY}" "DisplayIcon" '"${ARuntime}\app.ico",0'
+  WriteRegStr HKCU "${KEY}" "InstallLocation" "${ARoot}"
+  WriteRegStr HKCU "${KEY}" "InstalledRuntime" "${ARuntime}"
+  WriteRegStr HKCU "${KEY}" "UninstallString" '"${ARoot}\Uninstall.exe"'
+  WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"${ARoot}\Uninstall.exe" /S'
+  WriteRegDWORD HKCU "${KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
+!macroend
+
+!macro CopyChecked src dst label
+  System::Call 'kernel32::CopyFileW(w "${src}",w "${dst}",i 0)i.r0'
+  StrCmp $0 0 ${label}
+!macroend
+
+Function Rollback
+  SetOutPath "$TEMP"
+  ${If} $MovedLink == 1
+    ${If} $HadLink == 1
+      CopyFiles /SILENT "$PLUGINSDIR\old-link.lnk" "$DESKTOP\LIAN-MOUSE.lnk"
+    ${Else}
+      Delete "$DESKTOP\LIAN-MOUSE.lnk"
+    ${EndIf}
+  ${EndIf}
+  ${If} $MovedUninstaller == 1
+    ${If} $HadUninstaller == 1
+      CopyFiles /SILENT "$PLUGINSDIR\old-uninstall.exe" "$INSTDIR\Uninstall.exe"
+    ${Else}
+      Delete "$INSTDIR\Uninstall.exe"
+    ${EndIf}
+  ${EndIf}
+  ${If} $Staged == 1
+    !insertmacro RemovePayload "$ActualDir"
+    RMDir "$INSTDIR\app"
+    RMDir "$INSTDIR"
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  Call Rollback
+FunctionEnd
+
+Section "LIAN-MOUSE" Main
+  InitPluginsDir
+  ${If} ${FileExists} "$DESKTOP\LIAN-MOUSE.lnk"
+    ${If} $Valid != "1"
+      Goto collision
+    ${EndIf}
+    !insertmacro CopyChecked "$DESKTOP\LIAN-MOUSE.lnk" "$PLUGINSDIR\old-link.lnk" noaccess
+    StrCpy $HadLink 1
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\Uninstall.exe"
+    ${If} $Valid != "1"
+    ${OrIf} $OldRoot != $INSTDIR
+      Goto collision
+    ${EndIf}
+    !insertmacro CopyChecked "$INSTDIR\Uninstall.exe" "$PLUGINSDIR\old-uninstall.exe" noaccess
+    StrCpy $HadUninstaller 1
+  ${EndIf}
+  StrCpy $ActualDir "$INSTDIR\app\${BUILDID}"
+  StrCpy $1 0
+  FindEmptyDirectory:
+    IfFileExists "$ActualDir" 0 haveDirName
+    IntOp $1 $1 + 1
+    StrCpy $ActualDir "$INSTDIR\app\${BUILDID}-$1"
+    Goto FindEmptyDirectory
+  haveDirName:
+  ClearErrors
+  CreateDirectory "$ActualDir"
+  IfErrors noaccess
+  StrCpy $Staged 1
+  !insertmacro ExtractPayload "$ActualDir"
+  ClearErrors
+  WriteINIStr "$ActualDir\.lian-mouse.ini" "Package" "Owner" "${OWNER}"
+  IfErrors noaccess
+  SetOutPath "$ActualDir"
+  CreateShortCut "$PLUGINSDIR\new-link.lnk" "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "$ActualDir\ChooseSize.ps1"' "$ActualDir\app.ico" 0 SW_SHOWNORMAL "" "LIAN-MOUSE"
+  IfErrors noaccess
+  WriteUninstaller "$PLUGINSDIR\new-uninstall.exe"
+  IfErrors noaccess
+  !insertmacro CopyChecked "$PLUGINSDIR\new-uninstall.exe" "$INSTDIR\Uninstall.exe" noaccess
+  StrCpy $MovedUninstaller 1
+  !insertmacro CopyChecked "$PLUGINSDIR\new-link.lnk" "$DESKTOP\LIAN-MOUSE.lnk" noaccess
+  StrCpy $MovedLink 1
+  StrCpy $2 ""
+  ${If} $Valid == "1"
+    StrCpy $2 " -UpdateExisting"
+  ${EndIf}
+  nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$ActualDir\CursorTheme.ps1" -Action Setup$2'
+  Pop $0
+  Pop $1
+  DetailPrint "$1"
+  StrCmp $0 0 registerProduct
+  Goto activationFailed
+  registerProduct:
+    ClearErrors
+    !insertmacro Register "$INSTDIR" "$ActualDir" "${RELEASE}"
+    IfErrors registrationFailed
+    StrCpy $Staged 0
+    StrCpy $MovedLink 0
+    StrCpy $MovedUninstaller 0
+    SetOutPath "$TEMP"
+    ${If} $Valid == "1"
+      !insertmacro RemovePayload "$OldRuntime"
+      ${If} $OldRoot != $INSTDIR
+        Delete "$OldRoot\Uninstall.exe"
+        RMDir "$OldRoot\app"
+        RMDir "$OldRoot"
+      ${EndIf}
+    ${EndIf}
+    SetErrorLevel 0
+    Goto done
+  registrationFailed:
+    ${If} $Valid == "1"
+      !insertmacro Register "$OldRoot" "$OldRuntime" "$OldVersion"
+      nsExec::Exec '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$OldRuntime\CursorTheme.ps1" -Action Setup -UpdateExisting'
+      Pop $0
+    ${Else}
+      nsExec::Exec '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$ActualDir\CursorTheme.ps1" -Action Restore -RemoveScheme'
+      Pop $0
+      DeleteRegKey HKCU "${KEY}"
+    ${EndIf}
+  activationFailed:
+    MessageBox MB_OK|MB_ICONSTOP "$(InstallError)" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  collision:
+    MessageBox MB_OK|MB_ICONSTOP "$(Collision)" /SD IDOK
+    SetErrorLevel 3
+    Abort
+  noaccess:
+    MessageBox MB_OK|MB_ICONSTOP "$(BadPath)" /SD IDOK
+    SetErrorLevel 5
+    Abort
+  done:
+SectionEnd
+
+Section "Uninstall"
+  nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$OldRuntime\CursorTheme.ps1" -Action Restore -RemoveScheme'
+  Pop $0
+  Pop $1
+  DetailPrint "$1"
+  ${If} $0 != 0
+    MessageBox MB_OK|MB_ICONSTOP "$(RestoreError)" /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  SetOutPath "$TEMP"
+  !insertmacro RemovePayload "$OldRuntime"
+  Delete "$DESKTOP\LIAN-MOUSE.lnk"
+  DeleteRegKey HKCU "${KEY}"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR\app"
+  RMDir "$INSTDIR"
+  SetErrorLevel 0
+SectionEnd

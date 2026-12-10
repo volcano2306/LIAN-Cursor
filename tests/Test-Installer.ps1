@@ -1,0 +1,219 @@
+﻿#requires -Version 5.1
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Archive','Lifecycle')][string]$Mode,
+    [Parameter(Mandatory)][string]$Installer,
+    [Parameter(Mandatory)][string]$Payload,
+    [string]$WorkRoot = [IO.Path]::GetTempPath()
+)
+
+$ErrorActionPreference = 'Stop'
+$Installer = (Resolve-Path -LiteralPath $Installer).Path
+$Payload = (Resolve-Path -LiteralPath $Payload).Path
+$WorkRoot = (Resolve-Path -LiteralPath $WorkRoot).Path
+$work = Join-Path $WorkRoot ('lian-installer-qa-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($work)
+
+function Report([string]$message) {
+    Write-Output $message
+    if ($env:GITHUB_STEP_SUMMARY) {
+        [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "$message`r`n`r`n", [Text.UTF8Encoding]::new($false))
+    }
+}
+
+function Compare-Payload([string]$root) {
+    $runtime = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'CursorTheme.ps1' | Where-Object {
+        [IO.File]::Exists((Join-Path $_.DirectoryName 'Color\CursorSizes.zip'))
+    })
+    if ($runtime.Count -ne 1) { throw "Expected one runtime directory under $root. Found $($runtime.Count)." }
+    $actual = $runtime[0].DirectoryName
+    $count = 0
+    foreach ($file in (Get-ChildItem -LiteralPath $Payload -File -Recurse)) {
+        $relative = $file.FullName.Substring($Payload.Length + 1)
+        $copy = Join-Path $actual $relative
+        if (![IO.File]::Exists($copy) -or (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
+            throw "Packaged file differs from source: $relative"
+        }
+        $count++
+    }
+    if ($count -lt 45) { throw 'Both cursor packs and their controller scripts are required.' }
+    return $actual
+}
+
+function Read-Scheme {
+    $cu = [Microsoft.Win32.Registry]::CurrentUser
+    $fields = [ordered]@{
+        'Control Panel\Cursors' = @('', 'Scheme Source', 'CursorBaseSize', 'Arrow','Help','AppStarting','Wait','Crosshair','IBeam','NWPen','No','SizeNS','SizeWE','SizeNWSE','SizeNESW','SizeAll','UpArrow','Hand','Pin','Person')
+        'Software\Microsoft\Accessibility' = @('CursorSize','CursorType','CursorColor')
+        'Software\Microsoft\Windows\CurrentVersion\Run' = @('LIAN-MOUSE-ThemeSize')
+    }
+    $entries = [ordered]@{}
+    foreach ($path in $fields.Keys) {
+        $key = $cu.OpenSubKey($path)
+        try {
+            foreach ($name in $fields[$path]) {
+                $value = if ($null -ne $key -and $key.GetValueNames() -contains $name) {
+                    @($key.GetValueKind($name).ToString(), $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))
+                } else { @() }
+                $entries["$path|$name"] = @($value)
+            }
+        } finally { if ($key) { $key.Dispose() } }
+    }
+    return ($entries | ConvertTo-Json -Depth 4 -Compress)
+}
+
+function Invoke-Native([string]$file, [string]$arguments) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $file
+    $info.Arguments = $arguments
+    $info.UseShellExecute = $false
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        if (!$process.WaitForExit(180000)) { throw "$([IO.Path]::GetFileName($file)) timed out." }
+        if ($process.ExitCode -ne 0) { throw "$([IO.Path]::GetFileName($file)) returned $($process.ExitCode)." }
+    } finally { $process.Dispose() }
+}
+
+function Invoke-Theme([string]$root, [string]$action, [int]$size = 0, [string]$style = '') {
+    $argsList = @('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $root 'CursorTheme.ps1'),'-Action',$action,'-Json')
+    if ($size) { $argsList += @('-Size', $size) }
+    if ($style) { $argsList += @('-Mode', $style) }
+    $text = & $powershell @argsList
+    if ($LASTEXITCODE -ne 0) { throw "Controller command failed: $action" }
+    return (($text -join [Environment]::NewLine) | ConvertFrom-Json)
+}
+
+if ($Mode -eq 'Archive') {
+    $sevenZip = (Get-Command 7z.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+    if (!$sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+    if (![IO.File]::Exists($sevenZip)) { throw '7-Zip is required for offline installer verification.' }
+    $out = Join-Path $work 'Extracted'
+    & $sevenZip x -y -bso0 -bsp0 "-o$out" -- $Installer
+    if ($LASTEXITCODE -ne 0) { throw '7-Zip could not extract the self-contained installer.' }
+    $null = Compare-Payload $out
+    Report 'The submitted EXE was extracted offline. Both cursor packs and all runtime files match the release sources byte for byte.'
+    return
+}
+
+# The lifecycle test intentionally installs a desktop shortcut and changes the
+# current user's real cursor. Restrict it to a disposable hosted runner.
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'Run Lifecycle only on a disposable GitHub-hosted Windows runner. Archive is safe on a working profile.'
+}
+
+$powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+$desktop = [Environment]::GetFolderPath('DesktopDirectory')
+$shortcut = Join-Path $desktop 'LIAN-MOUSE.lnk'
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE'
+$installRoot = Join-Path $work '自选目录 (offline)\LIAN-MOUSE'
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+$restorePoint = Join-Path $local 'LianKeepsakeCursor\original.clixml'
+if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $restorePoint)) {
+    throw 'Expected a clean runner profile.'
+}
+$initial = Read-Scheme
+$beforeShortcuts = @(Get-ChildItem -LiteralPath $desktop -File -Filter '*.lnk' | ForEach-Object Name)
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LianRunnerDesktop {
+    [DllImport("user32.dll", SetLastError=true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr LoadCursorW(IntPtr module, IntPtr id);
+    [DllImport("user32.dll", SetLastError=true)] static extern IntPtr CopyIcon(IntPtr cursor);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool SetSystemCursor(IntPtr cursor, uint id);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool DestroyCursor(IntPtr cursor);
+    [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)] static extern bool Read(uint action, uint param, out int result, uint flags);
+    [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)] static extern bool Update(uint action, uint param, IntPtr data, uint flags);
+    [DllImport("user32.dll")] static extern uint SetThreadCursorCreationScaling(uint dpi);
+    public static string Check() {
+        IntPtr desktop=OpenInputDesktop(0,false,1);
+        if(desktop==IntPtr.Zero) return "no accessible Windows input desktop";
+        CloseDesktop(desktop);
+        int size;
+        if(!Read(0x2028,0,out size,0) || size<=0) return "cursor base-size API is unavailable";
+        try { uint previous=SetThreadCursorCreationScaling(96); SetThreadCursorCreationScaling(previous); }
+        catch(EntryPointNotFoundException) { return "cursor creation DPI API is unavailable"; }
+        IntPtr current=LoadCursorW(IntPtr.Zero,new IntPtr(32512));
+        IntPtr copy=CopyIcon(current);
+        if(copy==IntPtr.Zero) return "the runner cannot read a system cursor";
+        if(!SetSystemCursor(copy,32512)){DestroyCursor(copy);return "the runner cannot set a system cursor";}
+        if(!Update(0x57,0,IntPtr.Zero,2)) throw new InvalidOperationException("Could not reload the runner's original cursor.");
+        return null;
+    }
+}
+'@
+$limitation = [LianRunnerDesktop]::Check()
+if ($limitation) {
+    # Start with a package-owned, disabled prior installation on this disposable
+    # runner. This exercises the real EXE's upgrade and uninstall paths even
+    # where Windows does not let the job change a live cursor.
+    $previous = Join-Path $work 'previous version'
+    $priorRuntime = Join-Path $previous 'app\disabled-fixture'
+    [void][IO.Directory]::CreateDirectory($priorRuntime)
+    [IO.File]::WriteAllText((Join-Path $priorRuntime '.lian-mouse.ini'), "[Package]`r`nOwner=volcano2306.LIAN-MOUSE.7942e792`r`n")
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE')
+    try {
+        $key.SetValue('InstallLocation',$previous)
+        $key.SetValue('InstalledRuntime',$priorRuntime)
+        $key.SetValue('DisplayVersion','0.0.0')
+    } finally { $key.Dispose() }
+    Report "Fresh activation, active upgrade and live cursor restoration could not be tested because $limitation. A disabled-installation fixture will exercise the actual EXE's installation and removal of files, Windows registration and shortcut."
+    Write-Output "::warning::Interactive installation coverage unavailable: $limitation"
+}
+
+function Run-Install {
+    # NSIS consumes /D= and the entire remainder of the command line.
+    Invoke-Native $Installer "/S /D=$installRoot"
+    if (!(Test-Path -LiteralPath $uninstallKey)) { throw 'Windows does not list the installed application.' }
+    $arp = Get-ItemProperty -LiteralPath $uninstallKey
+    if ([IO.Path]::GetFullPath($arp.InstallLocation).TrimEnd('\') -ne [IO.Path]::GetFullPath($installRoot).TrimEnd('\')) { throw 'The selected installation directory was ignored.' }
+    if (!(Test-Path -LiteralPath $shortcut)) { throw 'The desktop shortcut is missing.' }
+    $extras = @(Get-ChildItem -LiteralPath $desktop -File -Filter '*.lnk' | Where-Object Name -notin $beforeShortcuts)
+    if ($extras.Count -ne 1 -or $extras[0].Name -ne 'LIAN-MOUSE.lnk') { throw 'Expected exactly one new desktop shortcut.' }
+    $runtime = Compare-Payload $installRoot
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $link = $shell.CreateShortcut($shortcut)
+        if (!(Test-Path -LiteralPath $link.TargetPath) -or !$link.Arguments.Contains((Join-Path $runtime 'ChooseSize.ps1'))) { throw 'The desktop shortcut does not open the installed control panel.' }
+    } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
+    return $runtime
+}
+
+$runtime = Run-Install
+$fresh = Invoke-Theme $runtime 'GetState'
+if (!$limitation) {
+    if (!$fresh.Enabled -or $fresh.Mode -ne 'Color' -or $fresh.Size -ne 80 -or $fresh.AvailableSizes.Count -ne 18) { throw 'The first installation did not activate the expected cursor scheme.' }
+    $chooser = & $powershell -NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -File (Join-Path $runtime 'ChooseSize.ps1') -CheckOnly
+    if ($LASTEXITCODE -ne 0 -or (($chooser -join [Environment]::NewLine | ConvertFrom-Json).Selected -ne 80)) { throw 'The installed control panel failed its window/slider check.' }
+    $saved = (Get-FileHash -LiteralPath $restorePoint).Hash
+    $null = Invoke-Theme $runtime 'SetSize' 64 'Inverted'
+    $runtime = Run-Install
+    $upgrade = Invoke-Theme $runtime 'GetState'
+    if (!$upgrade.Enabled -or $upgrade.Mode -ne 'Inverted' -or $upgrade.Size -ne 64 -or (Get-FileHash -LiteralPath $restorePoint).Hash -ne $saved) { throw 'Reinstallation changed an active user selection or restore point.' }
+    $null = Invoke-Theme $runtime 'Restore'
+    if ((Read-Scheme) -ne $initial) { throw 'Disabling the theme did not restore the original cursor settings.' }
+} elseif ($fresh.Enabled -or (Read-Scheme) -ne $initial) {
+    throw 'Installing over a disabled profile modified Windows cursor settings.'
+}
+$runtime = Run-Install
+if ((Invoke-Theme $runtime 'GetState').Enabled -or (Read-Scheme) -ne $initial) { throw 'Reinstallation re-enabled a disabled theme.' }
+if (!$limitation) { $null = Invoke-Theme $runtime 'Install' 80 'Color' }
+
+$note = Join-Path $installRoot 'user-note.txt'
+[IO.File]::WriteAllText($note, 'user file')
+$uninstall = Join-Path $installRoot 'Uninstall.exe'
+Invoke-Native $uninstall '/S'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+while ($timer.Elapsed.TotalSeconds -lt 60 -and ((Test-Path -LiteralPath $uninstallKey) -or [IO.File]::Exists($uninstall))) {
+    Start-Sleep -Milliseconds 300
+}
+if ((Read-Scheme) -ne $initial) { throw 'Uninstall did not restore the original Windows cursor settings.' }
+if ((Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $runtime) -or [IO.File]::Exists($uninstall)) { throw 'Uninstall left installed files or shell registration behind.' }
+if (![IO.File]::Exists($note) -or [IO.File]::ReadAllText($note) -ne 'user file') { throw 'Uninstall removed unrelated user data.' }
+if (!$limitation) {
+    Report 'A clean Windows installation, custom path with spaces and Unicode, single desktop shortcut, active and disabled reinstall, and uninstall with exact settings restoration all passed.'
+} else {
+    Report 'The original EXE installed its full payload to a custom path with spaces and Unicode, registered exactly one desktop shortcut, reinstalled over an inactive scheme and removed its files and registration. User files were preserved.'
+}

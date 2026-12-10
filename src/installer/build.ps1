@@ -1,0 +1,63 @@
+#requires -Version 5.1
+[CmdletBinding()]
+param(
+    [string]$PayloadDir = (Join-Path $PSScriptRoot '..\app'),
+    [string]$OutputDir = (Join-Path $PSScriptRoot 'out'),
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.0',
+    [string]$Compiler = 'makensis.exe'
+)
+$ErrorActionPreference = 'Stop'
+$payload = (Resolve-Path -LiteralPath $PayloadDir).Path
+$output = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)).FullName
+$compilerPath = (Get-Command $Compiler -CommandType Application -ErrorAction Stop).Source
+$temp = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('lian-nsis-'+[guid]::NewGuid().ToString('N')))).FullName
+$enc = [Text.UTF8Encoding]::new($true)
+$fileNames = @('ChooseSize.ps1','CursorTheme.ps1','SizeResources.ps1','CursorSizes.zip','Color\CursorSizes.zip','preview.html','grab.css')
+$cursorFiles = @('AppStarting.ani','Arrow.cur','Crosshair.cur','Grab.cur','Grabbing.cur','Hand.cur','Help.cur','IBeam.cur','No.cur','Person.cur','Pin.cur','SizeAll.cur','SizeNESW.cur','SizeNS.cur','SizeNWSE.cur','SizeWE.cur','UpArrow.cur','Wait.ani','Still\AppStarting.cur','Still\Wait.cur')
+foreach($dir in 'Cursors','Color\Cursors') {
+    foreach($file in $cursorFiles) { $fileNames += (Join-Path $dir $file) }
+}
+try {
+    $include = [Collections.Generic.List[string]]::new()
+    $include.Add('!macro ExtractPayload destination')
+    $ledger = [Collections.Generic.List[string]]::new()
+    $directories = @{}
+    foreach($file in $fileNames) {
+        $path = Join-Path $payload $file
+        $ledger.Add($file+'='+(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)
+        $dirName = [IO.Path]::GetDirectoryName($file)
+        $outDir = '${destination}'
+        if($dirName) {
+            $outDir += '\' + $dirName
+            $level = $dirName
+            while($level) { $directories[$level] = $true; $level = [IO.Path]::GetDirectoryName($level) }
+        }
+        $include.Add('  SetOutPath "'+$outDir+'"')
+        $include.Add('  File "${PAYLOAD}\'+$file+'"')
+    }
+    $include.Add('  SetOutPath "${destination}"')
+    $include.Add('  File "/oname=app.ico" "${PRODUCTICON}"')
+    $include.Add('!macroend')
+    $include.Add('!macro RemovePayload destination')
+    foreach($file in $fileNames) { $include.Add('  Delete "${destination}\'+$file+'"') }
+    $include.Add('  Delete "${destination}\app.ico"')
+    $include.Add('  Delete "${destination}\.lian-mouse.ini"')
+    foreach($dir in ($directories.Keys | Sort-Object {$_.Length} -Descending)) { $include.Add('  RMDir "${destination}\'+$dir+'"') }
+    $include.Add('  RMDir "${destination}"')
+    $include.Add('!macroend')
+    $inc = Join-Path $temp 'payload.nsh'
+    [IO.File]::WriteAllLines($inc,$include,$enc)
+    $ledger.Add('app.ico='+(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'app.ico')).Hash)
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $id = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes(($ledger -join '|')))).Replace('-','').Substring(0,12) }
+    finally { $hash.Dispose() }
+    $artifact = Join-Path $output 'LIAN-MOUSE-Setup.exe'
+    $argsList = @('/INPUTCHARSET','UTF8','/V2','/WX',('/DPAYLOAD='+$payload),('/DPRODUCTICON='+(Join-Path $PSScriptRoot 'app.ico')),('/DARTIFACT='+$artifact),('/DPAYLOAD_INCLUDE='+$inc),('/DRELEASE='+$Version),('/DBUILDID=v'+$Version+'-'+$id),(Join-Path $PSScriptRoot 'setup.nsi'))
+    & $compilerPath @argsList
+    if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $artifact -PathType Leaf)) { throw "NSIS failed (exit $LASTEXITCODE)." }
+    Get-FileHash -LiteralPath $artifact -Algorithm SHA256
+} finally {
+    $incPath = Join-Path $temp 'payload.nsh'
+    if([IO.File]::Exists($incPath)) { [IO.File]::Delete($incPath) }
+    [IO.Directory]::Delete($temp)
+}
