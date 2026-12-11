@@ -69,7 +69,8 @@ if ($State -eq 'Enabled' -and (Get-Item -LiteralPath 'HKCU:\Control Panel\Cursor
     throw 'Active theme still has the old name.'
 }
 if ($State -eq 'Disabled' -and (Read-Arrow) -ne $original) { throw 'The disabled upgrade replaced active Windows cursors.' }
-if (Get-ItemPropertyValue -LiteralPath $run -Name "$oldName-ThemeSize" -ErrorAction SilentlyContinue) { throw 'Old startup entry remains.' }
+$startup = Get-Item -LiteralPath $run -ErrorAction SilentlyContinue
+if ($startup -and $startup.GetValueNames() -contains "$oldName-ThemeSize") { throw 'Old startup entry remains.' }
 $extension = Get-Content -Raw -LiteralPath (Join-Path $oldBrowser 'manifest.json') -Encoding UTF8 | ConvertFrom-Json
 if (!$extension.name.StartsWith($newName)) { throw 'Registered unpacked extension was not updated at its stable path.' }
 Run-Package (Join-Path $destination 'Uninstall.exe') '/S'

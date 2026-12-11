@@ -113,6 +113,8 @@ if ($Mode -eq 'Archive') {
     Compare-BrowserPayload $browser
     $sync = (Get-ChildItem -LiteralPath $out -File -Recurse -Filter BrowserPayload.ps1 | Select-Object -First 1).FullName
     if (!$sync -or (Get-FileHash -LiteralPath $sync).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '..\src\installer\BrowserPayload.ps1')).Hash) { throw 'Extension updater does not match its source.' }
+    $checker = (Get-ChildItem -LiteralPath $out -File -Recurse -Filter Test-ProductShortcut.ps1 | Select-Object -First 1).FullName
+    if (!$checker -or (Get-FileHash -LiteralPath $checker).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '..\src\installer\Test-ProductShortcut.ps1')).Hash) { throw 'Shortcut migration check differs from its source.' }
     $localState = Join-Path $work 'Simulated app data'
     $managed = Join-Path $localState 'BrowserGrab'
     $index = Join-Path $localState 'BrowserGrab.files.json'
