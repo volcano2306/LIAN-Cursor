@@ -222,6 +222,7 @@ Section "LIAN-MOUSE" Main
   SetOutPath "$PLUGINSDIR"
   File "BrowserPayload.ps1"
   !insertmacro ExtractBrowser "$PLUGINSDIR\BrowserGrab"
+  SetOutPath "$ActualDir"
   nsExec::ExecToLog '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\BrowserPayload.ps1" -Action Install -Owner Installer -Source "$PLUGINSDIR\BrowserGrab" -RollbackDir "$PLUGINSDIR\browser-rollback"'
   Pop $0
   StrCmp $0 0 +2
@@ -285,6 +286,9 @@ Section "Uninstall"
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "BrowserPayload.ps1"
+  ; PowerShell Add-Type resolves assemblies from the current directory. The
+  ; NSIS plugin directory contains a native System.dll with the same name.
+  SetOutPath "$OldRuntime"
   nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$OldRuntime\CursorTheme.ps1" -Action Restore -RemoveScheme'
   Pop $0
   Pop $1

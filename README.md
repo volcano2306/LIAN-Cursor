@@ -35,7 +35,7 @@
 请在我当前登录的 Windows 电脑上安装 LIAN-MOUSE v1.0.3。我授权你下载并运行这个版本的安装程序，并保留它创建的桌面快捷方式。
 
 1. 从 GitHub 私有仓库 volcano2306/LIAN-MOUSE 的 v1.0.3 发行版下载 LIAN-MOUSE-Setup.exe 到临时目录。若已登录 GitHub CLI，可用 gh release download v1.0.3 --repo volcano2306/LIAN-MOUSE --pattern LIAN-MOUSE-Setup.exe --dir "<临时目录>"。也可用我已经登录 GitHub 的浏览器打开 https://github.com/volcano2306/LIAN-MOUSE/releases/tag/v1.0.3 下载同名附件。如果账号没有仓库读取权限，请告诉我需要项目访问权限。
-2. 使用 PowerShell 的 Get-FileHash -Algorithm SHA256 核对 EXE。这个版本应为 a75712ef45bde6240bd867a0b590f6321f859cbc73fab8b6af7e8c0af7368b21。如不一致，请停止。
+2. 使用 PowerShell 的 Get-FileHash -Algorithm SHA256 核对 EXE。这个版本应为 2d37012e265c8094a517e48b74334f12bb2062d4a2dc532f2f4ae7d66bd2ba3b。如不一致，请停止。
 3. 以当前用户身份运行安装程序并等待退出。没有指定安装目录时，可执行 $p = Start-Process -FilePath $exe -ArgumentList '/S' -Wait -PassThru，其中 $exe 为已校验文件的完整路径。如果我指定了安装目录，先把它转为绝对路径并存入 $dir，再将参数写成 -ArgumentList ("/S /D=" + $dir)，让 /D= 及目录位于命令行末尾。读取 $p.ExitCode，只有 0 表示成功。
 4. 确认当前用户桌面存在 LIAN-MOUSE.lnk。从当前用户的卸载登记 HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE 读取 DisplayVersion、InstallLocation 和 InstalledRuntime。确认版本为 1.0.3，再用 Windows PowerShell 运行该运行目录的 CursorTheme.ps1 -Action GetState -Json，读取当前是否启用及所选尺寸。升级时尊重我之前的开关状态。最后告诉我实际安装目录、光标状态，以及从哪里恢复原光标。
 5. 如果我还要启用网页看图抓手，请打开浏览器的扩展管理页，提供安装包内的 %LOCALAPPDATA%\LIAN-MOUSE\BrowserGrab 文件夹，让我在自己的浏览器里确认加载并选定网站。

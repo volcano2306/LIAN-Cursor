@@ -300,12 +300,20 @@ $note = Join-Path $installRoot 'user-note.txt'
 $browserNote = Join-Path $browserFolder 'user-note.txt'
 [IO.File]::WriteAllText($browserNote,'user file')
 $uninstall = Join-Path $installRoot 'Uninstall.exe'
-Invoke-Native $uninstall '/S'
-$timer = [Diagnostics.Stopwatch]::StartNew()
-while ($timer.Elapsed.TotalSeconds -lt 60 -and ((Test-Path -LiteralPath $uninstallKey) -or [IO.File]::Exists($uninstall))) {
-    Start-Sleep -Milliseconds 300
+# NSIS launches a temporary uninstaller to delete the original EXE. On
+# Windows, Start-Process -Wait waits for the launcher and its descendants.
+$launcher = Start-Process -FilePath $uninstall -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+try { $exitCode = $launcher.ExitCode } finally { $launcher.Dispose() }
+$final = Read-Scheme
+if ($exitCode -ne 0 -or $final -ne $initial -or (Test-Path -LiteralPath $uninstallKey)) {
+    $before = ConvertFrom-Json -InputObject $initial
+    $after = ConvertFrom-Json -InputObject $final
+    $changed = @(foreach ($key in $before.PSObject.Properties) {
+        if ((ConvertTo-Json -InputObject $key.Value -Compress) -cne (ConvertTo-Json -InputObject $after.PSObject.Properties[$key.Name].Value -Compress)) { $key.Name }
+    })
+    throw ("Uninstall did not finish with the original Windows settings. Launcher={0}, registered={1}, runtime={2}, uninstaller={3}, changed fields=[{4}]." -f
+        $exitCode,(Test-Path -LiteralPath $uninstallKey),(Test-Path -LiteralPath $runtime),[IO.File]::Exists($uninstall),($changed -join ', '))
 }
-if ((Read-Scheme) -ne $initial) { throw 'Uninstall did not restore the original Windows cursor settings.' }
 if ((Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $runtime) -or [IO.File]::Exists($uninstall)) { throw 'Uninstall left installed files or shell registration behind.' }
 if (![IO.File]::Exists($note) -or [IO.File]::ReadAllText($note) -ne 'user file') { throw 'Uninstall removed unrelated user data.' }
 if ([IO.File]::Exists($browserIndex) -or [IO.File]::Exists((Join-Path $browserFolder 'manifest.json')) -or [IO.File]::ReadAllText($browserNote) -ne 'user file') { throw 'Uninstall removed unrelated browser files or left its own extension installed.' }
