@@ -10,6 +10,7 @@ on:
       - 'src/installer/**'
       - 'tests/Test-Installer.ps1'
       - 'tests/Test-RenameUpgrade.ps1'
+      - 'tests/Test-OriginalPixels.ps1'
       - 'tests/test-browser-pan.cjs'
       - 'tests/browser-pan-fixture.html'
       - '.github/workflows/windows-installer.yml'
@@ -19,6 +20,25 @@ permissions:
   contents: read
 
 jobs:
+  original-pixels:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve the released Windows 1.0.4 installer
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 16f924023625739a8f8912f3500ddf66e7e77376
+          path: previous-release
+          sparse-checkout: LIAN-Cursor-Setup.exe
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Upgrade and exercise original pixels and proportional sizing
+        shell: powershell
+        run: .\tests\Test-OriginalPixels.ps1 -PreviousInstaller .\previous-release\LIAN-Cursor-Setup.exe -Installer .\LIAN-Cursor-Setup.exe
+
   verify:
     runs-on: windows-latest
     timeout-minutes: 15

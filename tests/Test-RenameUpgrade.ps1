@@ -56,7 +56,7 @@ if ($State -eq 'Disabled') {
     Run-Package $current '/S'
 }
 $new = Get-ItemProperty -LiteralPath "$apps\$newName"
-if ($new.DisplayName -ne $newName -or $new.DisplayVersion -ne '1.0.4' -or $new.InstallLocation -ne $destination) {
+if ($new.DisplayName -ne $newName -or $new.DisplayVersion -ne [Diagnostics.FileVersionInfo]::GetVersionInfo($current).ProductVersion -or $new.InstallLocation -ne $destination) {
     throw 'Unexpected registered name, version or install directory.'
 }
 if ((Test-Path -LiteralPath "$apps\$oldName") -or (Test-Path -LiteralPath (Join-Path $desktop "$oldName.lnk")) -or

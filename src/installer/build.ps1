@@ -3,7 +3,7 @@
 param(
     [string]$PayloadDir,
     [string]$OutputDir,
-    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.4',
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.5',
     [string]$Compiler = 'makensis.exe'
 )
 $ErrorActionPreference = 'Stop'

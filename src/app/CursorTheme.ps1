@@ -4,6 +4,7 @@ param(
     [ValidateSet('GetState','Setup','Install','Restore','SetSize','Refresh')][string]$Action = 'Install',
     [int]$Size,
     [ValidateSet('Inverted','Color')][string]$Mode,
+    [ValidateSet('Proportional','Original')][string]$DisplayMode,
     [switch]$Json,
     [switch]$UpdateExisting,
     [string]$PreviousRuntime,
@@ -24,6 +25,7 @@ $storageFolder = 'LianKeepsakeCursor'
 $profilePrefix = '%LOCALAPPDATA%\' + $storageFolder + '\'
 $dataDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $storageFolder
 $backupPath = Join-Path $dataDir 'original.clixml'
+$displayPreference = Join-Path $dataDir 'original-pixels.flag'
 $startupPath = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $startupName = $themeName + '-ThemeSize'
 $previousStartup = $previousName + '-ThemeSize'
@@ -147,7 +149,22 @@ function Set-LiveSize([int]$pixels) {
     if ($actual -ne $pixels) { throw "Windows 将 $pixels 像素调整为了 $actual 像素。" }
 }
 
-function Get-SystemBaseSize([int]$themeSize) {
+function Get-DisplayPreference {
+    if ([IO.File]::Exists($displayPreference)) { return 'Original' }
+    return 'Proportional'
+}
+
+function Set-DisplayPreference([string]$selection) {
+    if ($selection -eq (Get-DisplayPreference)) { return }
+    if ($selection -eq 'Original') {
+        [IO.File]::Open($displayPreference,'CreateNew','Write','None').Dispose()
+    } else {
+        [IO.File]::Delete($displayPreference)
+    }
+}
+
+function Get-SystemBaseSize([int]$themeSize,[string]$selection='Proportional') {
+    if ($selection -eq 'Original') { return 32 }
     [Math]::Max(1,[int][Math]::Round($themeSize * 64.0 / [LianCursor.ControlNative]::SizingDpi(),[MidpointRounding]::AwayFromZero))
 }
 
@@ -155,7 +172,7 @@ function Get-DefaultDisplaySize([int]$base) {
     [int][Math]::Round($base * [LianCursor.ControlNative]::SizingDpi() / 96.0,[MidpointRounding]::AwayFromZero)
 }
 
-function Confirm-LiveRoles($paths,[int]$pixels) {
+function Confirm-LiveRoles($paths,[int]$pixels,[string]$selection) {
     $ids=@{Arrow=32512;IBeam=32513;Wait=32514;Crosshair=32515;UpArrow=32516;SizeNWSE=32642;
         SizeNESW=32643;SizeWE=32644;SizeNS=32645;SizeAll=32646;No=32648;Hand=32649;
         AppStarting=32650;Help=32651;Pin=32671;Person=32672}
@@ -163,6 +180,7 @@ function Confirm-LiveRoles($paths,[int]$pixels) {
     if (-not [LianCursor.ControlNative]::Query(0x2028,0,[ref]$base,0) -or $base -le 0) {
         throw 'Windows 未返回当前系统光标基准。'
     }
+    if ($selection -eq 'Original' -and $base -ne 32) { throw 'Windows 未能恢复标准指针大小。' }
     $dpi=[LianCursor.ControlNative]::SizingDpi()
     # Windows additionally magnifies system cursors by base/32 at composition time.
     $oneToOneDpi=$dpi*$base/32.0
@@ -184,6 +202,12 @@ function Confirm-LiveRoles($paths,[int]$pixels) {
         if (-not $paths.ContainsKey($role)) {continue}
         $id=$ids[$role]
         $file=[Environment]::ExpandEnvironmentVariables($paths[$role])
+        if ($selection -eq 'Original') {
+            [LianCursor.ControlNative]::SetThemedRole($id,$file,$pixels,1)
+            $actual=[LianCursor.ControlNative]::DisplaySharedWidth($id)
+            if ($actual -ne $pixels) { throw "Windows 为 $role 返回了 $actual 像素，原图为 $pixels 像素。" }
+            continue
+        }
         $sourcePixels=$nativeWidth
         $creationDpi=$nativeDpi
         $matched=$false
@@ -327,7 +351,7 @@ function Get-AssetSize([string]$path) {
 }
 
 # Reapply only the role files owned by this cache. Keep any manually replaced role.
-function Restore-ThemeRoles($entries,[int]$pixels) {
+function Restore-ThemeRoles($entries,[int]$pixels,[string]$selection) {
     $relative=Get-ManagedRelative $entries[2].Data
     if ($pixels -le 0 -or $relative -notmatch '^([0-9a-f]{24})\\Arrow\.cur$') {return}
     $dir=$Matches[1]+'\'
@@ -340,7 +364,7 @@ function Restore-ThemeRoles($entries,[int]$pixels) {
             $paths[$role]=$item.Data
         }
     }
-    Confirm-LiveRoles $paths $pixels
+    Confirm-LiveRoles $paths $pixels $selection
 }
 
 function Get-ControllerState {
@@ -354,20 +378,26 @@ function Get-ControllerState {
         $enabled = Test-ActiveTheme $key
         $preferredSize=Get-AssetSize (Get-PreferredArrow $key $enabled)
         $themeSize=if ($enabled) {$preferredSize} else {0}
-        $split=$themeSize -gt 0 -and $live -eq (Get-SystemBaseSize $themeSize)
+        $selection=Get-DisplayPreference
+        $managedSize=$themeSize -gt 0 -and $live -eq (Get-SystemBaseSize $themeSize $selection)
+        $standard=Get-DefaultDisplaySize 32
+        $proportional=@(foreach ($n in $sizes) {Get-DefaultDisplaySize (Get-SystemBaseSize $n)})
         $roleWidth=[LianCursor.ControlNative]::DisplaySharedWidth(32512)
         [pscustomobject]@{
             Enabled = $enabled
             Mode = 'Color'
+            DisplayMode = $selection
+            StandardDefaultSize = $standard
+            ProportionalDefaultSizes = $proportional
             PreferredSize = $preferredSize
             Size = if ($themeSize) {$themeSize} else {$live}
             SystemBaseSize = $live
             DefaultSize = Get-DefaultDisplaySize $live
-            EffectiveSize = if($split){[int][Math]::Round($roleWidth*$live/32.0,[MidpointRounding]::AwayFromZero)}else{[LianCursor.ControlNative]::SharedWidth(32512)}
-            EffectiveSizeIsEstimate = $split
+            EffectiveSize = if($managedSize){[int][Math]::Round($roleWidth*$live/32.0,[MidpointRounding]::AwayFromZero)}else{[LianCursor.ControlNative]::SharedWidth(32512)}
+            EffectiveSizeIsEstimate = $managedSize
             SharedWidthAtDisplayDpi = $roleWidth
             AvailableSizes = $sizes
-            DefaultSizes = @(foreach ($n in $sizes) {Get-DefaultDisplaySize (Get-SystemBaseSize $n)})
+            DefaultSizes = if ($selection -eq 'Original') { @($standard) * $sizes.Count } else { $proportional }
         }
     } finally { if ($key) { $key.Dispose() } }
 }
@@ -609,6 +639,7 @@ $startupKey = $null
 $startupBefore = $null
 try {
     if ((($UpdateExisting -or $PreviousRuntime) -and $Action -ne 'Setup') -or ($RemoveScheme -and $Action -ne 'Restore')) {throw '此参数不适用于所选操作。'}
+    if ($DisplayMode -and $Action -notin 'Install','SetSize') {throw '显示模式仅适用于启用或调整光标。'}
     if ($Action -eq 'GetState') { Write-Result; return }
     if (($sizeSpecified -and ($Size -notin $sizes -or $Action -in 'Restore','Refresh')) -or ($Action -eq 'SetSize' -and -not $sizeSpecified)) {
         throw ('可选指针尺寸为 ' + ($sizes -join '、') + ' 像素。')
@@ -624,12 +655,15 @@ try {
     try {
         $lock = [IO.File]::Open((Join-Path $dataDir 'session.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     } catch [IO.IOException] { throw '无法锁定指针配置。如果安装或恢复正在运行，请稍后重试。' }
+    $previousSelection=Get-DisplayPreference
+    $selection=if ($DisplayMode) {$DisplayMode} else {$previousSelection}
     $saved = $null
     if ([IO.File]::Exists($backupPath)) {
         $saved = Import-Clixml -LiteralPath $backupPath
         Assert-Snapshot $saved
     } elseif ($Action -eq 'Restore') {
         if ((Get-ControllerState).Enabled) { throw '找不到启用前的备份，无法恢复原指针。' }
+        if ($RemoveScheme) { Set-DisplayPreference 'Proportional' }
         Write-Result '没有需要恢复的备份。'
         return
     }
@@ -690,12 +724,13 @@ try {
         $Action='Install'
     }
     if ($Action -eq 'Refresh') {
-        if (!$previousThemeSize -or $before.Sizing.Live -ne (Get-SystemBaseSize $previousThemeSize)) {
+        if (!$previousThemeSize -or $before.Sizing.Live -ne (Get-SystemBaseSize $previousThemeSize $selection)) {
             if ($Json) {Write-Result}
             return
         }
         if (Test-ColorCache $preferredArrow) {
-            Restore-ThemeRoles $before.Active $preferredSize
+            try { Restore-ThemeRoles $before.Active $preferredSize $selection }
+            catch { Update-CursorDisplay; throw }
             if ($Json) {Write-Result}
             return
         }
@@ -738,13 +773,14 @@ try {
     $previousLogin=Read-Entry $startupKey $previousStartup
     if ($Action -eq 'Restore' -and $saved.Restored -and -not $isActive -and (!$RemoveScheme -or !$isRegistered)) {
         Set-LoginRefresh $startupKey $startupBefore $false
+        if ($RemoveScheme) { Set-DisplayPreference 'Proportional' }
         Write-Result '当前已使用其他鼠标指针。'
         return
     }
     try {
         if ($activating) {
             $expand = [Microsoft.Win32.RegistryValueKind]::ExpandString
-            $systemBase=Get-SystemBaseSize $Size
+            $systemBase=Get-SystemBaseSize $Size $selection
             Set-LiveSize $systemBase
             foreach ($role in $paths.Keys) { $cursorKey.SetValue($role, $paths[$role], $expand) }
             Restore-Entry $cursorKey $pen
@@ -774,21 +810,24 @@ try {
         Restore-PreviousName $before.PublicScheme $saved.PublicScheme $pen
         Restore-PreviousName $before.Scheme $saved.Scheme $pen
         if ($activating -or $isActive) { Update-CursorDisplay }
-        if ($activating) { Confirm-LiveRoles $paths $Size }
+        if ($activating) { Confirm-LiveRoles $paths $Size $selection }
         elseif ($isActive) { Confirm-RestoredArrow $saved }
         Set-LoginRefresh $startupKey $startupBefore $activating
+        if ($activating) { Set-DisplayPreference $selection }
         if ($Action -eq 'Restore') {
+            if ($RemoveScheme) { Set-DisplayPreference 'Proportional' }
             $saved.Restored = $true
             Save-Backup $saved
         }
     } catch {
         $reason = $_.Exception.Message
         try {
+            Set-DisplayPreference $previousSelection
             Restore-Entry $startupKey $startupBefore
             Restore-Entry $startupKey $previousLogin
             Restore-Snapshot $before
             Update-CursorDisplay
-            if ($previousThemeSize) {Restore-ThemeRoles $before.Active $previousThemeSize}
+            if ($previousThemeSize) {Restore-ThemeRoles $before.Active $previousThemeSize $previousSelection}
             else {Confirm-RestoredArrow $before}
         }
         catch { throw "操作失败：$reason 回退时也遇到问题。原始备份保存在 $backupPath。" }

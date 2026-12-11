@@ -6,14 +6,17 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName PresentationFramework
 
-function Start-CursorCommand([ValidateSet('GetState','Install','Restore')][string]$Action,[int]$Size) {
+function Start-CursorCommand([ValidateSet('GetState','Install','Restore')][string]$Action,[int]$Size,[string]$DisplayMode) {
     $backend = Join-Path $PSScriptRoot 'CursorTheme.ps1'
     if (-not [IO.File]::Exists($backend)) { throw '找不到同目录的 CursorTheme.ps1。' }
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $start.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' +
         $backend + '" -Action ' + $Action + ' -Json'
-    if ($Action -eq 'Install') { $start.Arguments += ' -Size ' + $Size }
+    if ($Action -eq 'Install') {
+        if ($DisplayMode -notin 'Original','Proportional') { throw '请选择光标显示模式。' }
+        $start.Arguments += ' -Size ' + $Size + ' -DisplayMode ' + $DisplayMode
+    }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardError = $true
@@ -23,6 +26,7 @@ function Start-CursorCommand([ValidateSet('GetState','Install','Restore')][strin
     $child = [Diagnostics.Process]::Start($start)
     [pscustomobject]@{
         Action = $Action
+        DisplayMode = $DisplayMode
         Process = $child
         Output = $child.StandardOutput.ReadToEndAsync()
         ErrorText = $child.StandardError.ReadToEndAsync()
@@ -41,7 +45,9 @@ function Read-CursorResult($request) {
         }
         $result = ConvertFrom-Json -InputObject $output
         if ($result.Enabled -isnot [bool] -or $result.Size -le 0 -or -not $result.AvailableSizes -or
-            $result.DefaultSizes.Count -ne $result.AvailableSizes.Count) {
+            $result.DefaultSizes.Count -ne $result.AvailableSizes.Count -or
+            $result.ProportionalDefaultSizes.Count -ne $result.AvailableSizes.Count -or
+            $result.DisplayMode -notin 'Original','Proportional' -or $result.StandardDefaultSize -le 0) {
             throw '管理脚本返回的光标状态不完整。'
         }
         return $result
@@ -51,7 +57,7 @@ function Read-CursorResult($request) {
 try {
     $state = Read-CursorResult (Start-CursorCommand GetState)
     [int[]]$sizes = $state.AvailableSizes
-    [int[]]$defaults = $state.DefaultSizes
+    [int[]]$defaults = $state.ProportionalDefaultSizes
     $defaultSize = if ($state.PreferredSize -in $sizes) { [int]$state.PreferredSize } else { 80 }
     $nearest = $sizes | Sort-Object { [Math]::Abs($_ - $defaultSize) }, { $_ } | Select-Object -First 1
 
@@ -102,6 +108,9 @@ try {
         </Grid>
       </ControlTemplate></Slider.Template>
     </Slider>
+    <CheckBox x:Name="OriginalPixels" Content="按原图显示" Margin="0,0,0,3"/>
+    <TextBlock Margin="20,0,0,11" FontSize="12" Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+               Text="勾选后，系统默认指针使用 Windows 标准大小。"/>
     <TextBlock x:Name="Problem" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#982C2C"
                Margin="0,0,0,10"/>
     <DockPanel Margin="0,5,0,0" LastChildFill="False">
@@ -127,6 +136,8 @@ try {
         } finally {$stream.Dispose()}
     }
     $slider = $window.FindName('SizeSlider')
+    $original = $window.FindName('OriginalPixels')
+    $original.IsChecked = $state.DisplayMode -eq 'Original'
     $caption = $window.FindName('SizeText')
     $button = $window.FindName('ApplyButton')
     $restore = $window.FindName('RestoreButton')
@@ -162,17 +173,23 @@ try {
     }
     $slider.Maximum = $sizes.Count - 1
     $slider.Value = [Array]::IndexOf($sizes, [int]$nearest)
+    $selectedDefault={
+        if ($original.IsChecked) { $state.StandardDefaultSize } else { $defaults[[int]$slider.Value] }
+    }
     $showSizes={
         $i=[int]$slider.Value
-        $caption.Text = "图案 $($sizes[$i]) · 系统默认 $($defaults[$i]) 像素"
+        $caption.Text = "图案 $($sizes[$i]) · 系统默认 $(& $selectedDefault) 像素"
     }
     & $showSizes
     $slider.Add_ValueChanged($showSizes)
+    $original.Add_Checked($showSizes)
+    $original.Add_Unchecked($showSizes)
     if ($CheckOnly) {
         [void]$slider.ApplyTemplate()
         $track = $slider.Template.FindName('PART_Track',$slider)
         if (-not $track -or -not $track.Thumb) { throw '光标尺寸滑块模板无效。' }
-        [pscustomobject]@{ Title=$window.Title; AvailableSizes=$sizes; Selected=[int]$nearest; DefaultSelected=$defaults[[int]$slider.Value]
+        [pscustomobject]@{ Title=$window.Title; AvailableSizes=$sizes; Selected=[int]$nearest; DefaultSelected=(& $selectedDefault)
+            DisplayMode=$state.DisplayMode; OriginalPixels=[bool]$original.IsChecked; StandardDefaultSize=$state.StandardDefaultSize
             ThumbWidth=$track.Thumb.Width; ThumbHeight=$track.Thumb.Height; Enabled=$state.Enabled; RestoreAvailable=$restore.IsEnabled; BrowserExtensionAvailable=$browserAvailable } | ConvertTo-Json -Compress
         return
     }
@@ -188,7 +205,7 @@ try {
             if ($script:pendingCommand.Action -eq 'Restore') {
                 if ($result.Enabled) {throw 'Windows 仍在使用 LIAN-Cursor。'}
             } elseif (-not $result.Enabled -or $result.Size -ne $sizes[[int]$slider.Value] -or
-                     $result.DefaultSize -ne $defaults[[int]$slider.Value]) {
+                     $result.DisplayMode -ne $script:pendingCommand.DisplayMode -or $result.DefaultSize -ne (& $selectedDefault)) {
                 throw 'Windows 返回的光标尺寸与所选项不一致。'
             }
             $script:pendingCommand = $null
@@ -200,7 +217,7 @@ try {
             $button.Content = $applyText
             $restore.Content = '恢复原光标'
             $restore.IsEnabled=$state.Enabled
-            $button.IsEnabled = $slider.IsEnabled = $true
+            $button.IsEnabled = $slider.IsEnabled = $original.IsEnabled = $true
         }
     })
     $submit = {
@@ -211,10 +228,11 @@ try {
                 $script:pendingCommand = Start-CursorCommand Restore
                 $restore.Content = '恢复中…'
             } else {
-                $script:pendingCommand = Start-CursorCommand Install $sizes[[int]$slider.Value]
+                $selection = if ($original.IsChecked) {'Original'} else {'Proportional'}
+                $script:pendingCommand = Start-CursorCommand Install $sizes[[int]$slider.Value] $selection
                 $button.Content = '应用中…'
             }
-            $button.IsEnabled = $restore.IsEnabled = $slider.IsEnabled = $false
+            $button.IsEnabled = $restore.IsEnabled = $slider.IsEnabled = $original.IsEnabled = $false
             $problem.Visibility = 'Collapsed'
             $timer.Start()
         } catch { $problem.Text=$_.Exception.Message; $problem.Visibility='Visible' }
