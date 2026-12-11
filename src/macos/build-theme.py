@@ -217,6 +217,8 @@ def build(archive, sizes_dir=None):
     points = POINT_SIZES if sizes_dir else (POINTS,)
     size_roles = {p: {} for p in points}
     pixel_sizes = {n for p in points for n in (p, 2 * p)} | {MASTER_PIXELS}
+    required_originals = {2 * p for p in POINT_SIZES}
+    archived = set(archive.namelist())
     for name, identifiers in ROLES.items():
         original = (SOURCE.parent / "Cursors" / name).read_bytes()
         first = read_frames(original)[0][0]
@@ -231,13 +233,13 @@ def build(archive, sizes_dir=None):
             archive_key = f"{pixels}/{name}"
             if pixels == MASTER_PIXELS:
                 scanlines, hotspots[pixels] = master, master_hotspot
-            elif archive_key in archive.NameToInfo or pixels in available:
-                data = archive.read(archive_key) if archive_key in archive.NameToInfo else original
+            elif archive_key in archived or pixels in available:
+                data = archive.read(archive_key) if archive_key in archived else original
                 scanlines, hotspots[pixels], frame_duration = original_frames(data, pixels)
                 if (len(scanlines), frame_duration) != (count, duration):
                     raise ValueError(f"Animation timing differs for {name} at {pixels} pixels")
             else:
-                if pixels >= 32 and pixels % 8 == 0:
+                if pixels in required_originals:
                     raise ValueError(f"Missing expected original for {name} at {pixels} pixels")
                 if rgba_master is None:
                     rgba_master = [unfilter(frame, MASTER_PIXELS) for frame in master]
