@@ -177,7 +177,7 @@ static int Probe(NSArray<NSString *> *args) {
     [NSApp finishLaunching];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 360, 120) styleMask:NSWindowStyleMaskTitled
         backing:NSBackingStoreBuffered defer:NO];
-    window.title = @"LIAN-MOUSE cursor test";
+    window.title = @"LIAN-Cursor cursor test";
     window.releasedWhenClosed = NO;
     TestView *view = [[TestView alloc] initWithFrame:window.contentView.bounds];
     NSCursor *sentinel = CalibrationCursor();

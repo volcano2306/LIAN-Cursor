@@ -11,7 +11,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$themeName = 'LIAN-MOUSE'
+$themeName = 'LIAN-Cursor'
+$previousName = 'LIAN-MOUSE'
 $legacyName = 'LIAN 拾光'
 $roles = @('Arrow', 'Help', 'AppStarting', 'Wait', 'Crosshair', 'IBeam', 'NWPen', 'No',
     'SizeNS', 'SizeWE', 'SizeNWSE', 'SizeNESW', 'SizeAll', 'UpArrow', 'Hand', 'Pin', 'Person')
@@ -24,7 +25,8 @@ $profilePrefix = '%LOCALAPPDATA%\' + $storageFolder + '\'
 $dataDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $storageFolder
 $backupPath = Join-Path $dataDir 'original.clixml'
 $startupPath = 'Software\Microsoft\Windows\CurrentVersion\Run'
-$startupName = 'LIAN-MOUSE-ThemeSize'
+$startupName = $themeName + '-ThemeSize'
+$previousStartup = $previousName + '-ThemeSize'
 $sizes = @(32,40,48,56,64,72,80,88,96,104,112,120,128,144,160,192,224,256)
 $sizeSpecified = $PSBoundParameters.ContainsKey('Size')
 $settingUpApp = $Action -eq 'Setup'
@@ -32,11 +34,11 @@ $sizeKeyPath = 'Software\Microsoft\Accessibility'
 if ($Json) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
 
 function Initialize-NativeMethods {
-    if ('LianMouse.ControlNative' -as [type]) { return }
+    if ('LianCursor.ControlNative' -as [type]) { return }
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-namespace LianMouse {
+namespace LianCursor {
     public static class ControlNative {
         [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", ExactSpelling=true, SetLastError=true)]
         public static extern bool Query(uint action, uint unused, out int result, uint flags);
@@ -128,7 +130,7 @@ namespace LianMouse {
 }
 
 function Update-CursorDisplay {
-    if (-not [LianMouse.ControlNative]::Update(0x0057, 0, [IntPtr]::Zero, 2)) {
+    if (-not [LianCursor.ControlNative]::Update(0x0057, 0, [IntPtr]::Zero, 2)) {
         $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
         throw "Windows 未能刷新鼠标指针（错误码 $code）。"
     }
@@ -137,20 +139,20 @@ function Update-CursorDisplay {
 function Set-LiveSize([int]$pixels) {
     # 0x2028/0x2029 是 Windows 10/11 的实时基准尺寸操作。只在原生读回成功时接受更新。
     $actual = 0
-    if ([LianMouse.ControlNative]::Query(0x2028,0,[ref]$actual,0) -and $actual -eq $pixels) { return }
-    if (-not [LianMouse.ControlNative]::Update(0x2029,0,[IntPtr]$pixels,3) -or
-        -not [LianMouse.ControlNative]::Query(0x2028,0,[ref]$actual,0)) {
+    if ([LianCursor.ControlNative]::Query(0x2028,0,[ref]$actual,0) -and $actual -eq $pixels) { return }
+    if (-not [LianCursor.ControlNative]::Update(0x2029,0,[IntPtr]$pixels,3) -or
+        -not [LianCursor.ControlNative]::Query(0x2028,0,[ref]$actual,0)) {
         throw 'Windows 未能应用所选的指针尺寸。'
     }
     if ($actual -ne $pixels) { throw "Windows 将 $pixels 像素调整为了 $actual 像素。" }
 }
 
 function Get-SystemBaseSize([int]$themeSize) {
-    [Math]::Max(1,[int][Math]::Round($themeSize * 64.0 / [LianMouse.ControlNative]::SizingDpi(),[MidpointRounding]::AwayFromZero))
+    [Math]::Max(1,[int][Math]::Round($themeSize * 64.0 / [LianCursor.ControlNative]::SizingDpi(),[MidpointRounding]::AwayFromZero))
 }
 
 function Get-DefaultDisplaySize([int]$base) {
-    [int][Math]::Round($base * [LianMouse.ControlNative]::SizingDpi() / 96.0,[MidpointRounding]::AwayFromZero)
+    [int][Math]::Round($base * [LianCursor.ControlNative]::SizingDpi() / 96.0,[MidpointRounding]::AwayFromZero)
 }
 
 function Confirm-LiveRoles($paths,[int]$pixels) {
@@ -158,10 +160,10 @@ function Confirm-LiveRoles($paths,[int]$pixels) {
         SizeNESW=32643;SizeWE=32644;SizeNS=32645;SizeAll=32646;No=32648;Hand=32649;
         AppStarting=32650;Help=32651;Pin=32671;Person=32672}
     $base=0
-    if (-not [LianMouse.ControlNative]::Query(0x2028,0,[ref]$base,0) -or $base -le 0) {
+    if (-not [LianCursor.ControlNative]::Query(0x2028,0,[ref]$base,0) -or $base -le 0) {
         throw 'Windows 未返回当前系统光标基准。'
     }
-    $dpi=[LianMouse.ControlNative]::SizingDpi()
+    $dpi=[LianCursor.ControlNative]::SizingDpi()
     # Windows additionally magnifies system cursors by base/32 at composition time.
     $oneToOneDpi=$dpi*$base/32.0
     $nativeDpi=[int][Math]::Round($oneToOneDpi,[MidpointRounding]::AwayFromZero)
@@ -186,10 +188,10 @@ function Confirm-LiveRoles($paths,[int]$pixels) {
         $creationDpi=$nativeDpi
         $matched=$false
         for($attempt=0;$attempt -lt 4;$attempt++) {
-            [LianMouse.ControlNative]::SetThemedRole($id,$file,$sourcePixels,$creationDpi)
-            $actual=[LianMouse.ControlNative]::DisplaySharedWidth($id)
+            [LianCursor.ControlNative]::SetThemedRole($id,$file,$sourcePixels,$creationDpi)
+            $actual=[LianCursor.ControlNative]::DisplaySharedWidth($id)
             if ($actual -le 0) {
-                throw "无法读取 $role 的共享光标尺寸（$([LianMouse.ControlNative]::WidthFailure)）。"
+                throw "无法读取 $role 的共享光标尺寸（$([LianCursor.ControlNative]::WidthFailure)）。"
             }
             $matched=if ($small) {
                 [Math]::Round($actual*$base/32.0,[MidpointRounding]::AwayFromZero) -eq $pixels
@@ -214,7 +216,7 @@ function Confirm-LiveRoles($paths,[int]$pixels) {
 
 function Get-ThemePaths([int]$pixels) {
     $enabled = 1
-    $useStill = [LianMouse.ControlNative]::Query(0x1042, 0, [ref]$enabled, 0) -and $enabled -eq 0
+    $useStill = [LianCursor.ControlNative]::Query(0x1042, 0, [ref]$enabled, 0) -and $enabled -eq 0
     $sourceDir = Join-Path $PSScriptRoot 'Cursors'
     $archive = Join-Path $PSScriptRoot 'CursorSizes.zip'
     $systemFiles = [ordered]@{}
@@ -256,7 +258,7 @@ function Get-ThemePaths([int]$pixels) {
         $pending = $target + '.pending'
         Write-LianSizedCursor -Source $item.Source -Destination $pending -Size $pixels -ArchivePath $archive
         $hashes[$item.Name] = (Get-FileHash -LiteralPath $pending -Algorithm SHA256).Hash
-        if (-not [LianMouse.ControlNative]::MoveBackup($pending,$target,9)) {
+        if (-not [LianCursor.ControlNative]::MoveBackup($pending,$target,9)) {
             throw "无法保存指针文件：$($item.Name)。"
         }
         $changed = $true
@@ -285,7 +287,7 @@ function Read-Entry($key, [string]$name) {
 function Get-Snapshot {
     $base = Read-Entry $cursorKey 'CursorBaseSize'
     $live = 0
-    if (-not [LianMouse.ControlNative]::Query(0x2028,0,[ref]$live,0) -or $live -le 0) {
+    if (-not [LianCursor.ControlNative]::Query(0x2028,0,[ref]$live,0) -or $live -le 0) {
         $live = Get-ConfiguredSize $base
     }
     [pscustomobject]@{
@@ -294,9 +296,10 @@ function Get-Snapshot {
         Active = @(foreach ($name in $activeNames) { Read-Entry $cursorKey $name })
         # 保留旧备份字段，同时独立保存公开名称原有的注册表值。
         Scheme = Read-Entry $schemeKey $legacyName
-        PublicScheme = Read-Entry $schemeKey $themeName
+        PublicScheme = Read-Entry $schemeKey $previousName
+        CursorScheme = Read-Entry $schemeKey $themeName
         Sizing = [pscustomobject]@{ Base = $base; Step = Read-Entry $accessKey 'CursorSize'; Live = $live
-            ArrowWidth = [LianMouse.ControlNative]::SharedWidth(32512) }
+            ArrowWidth = [LianCursor.ControlNative]::SharedWidth(32512) }
     }
 }
 
@@ -345,14 +348,14 @@ function Get-ControllerState {
     try {
         Initialize-NativeMethods
         $live = 0
-        if (-not [LianMouse.ControlNative]::Query(0x2028,0,[ref]$live,0) -or $live -le 0) {
+        if (-not [LianCursor.ControlNative]::Query(0x2028,0,[ref]$live,0) -or $live -le 0) {
             $live = Get-ConfiguredSize (Read-Entry $key 'CursorBaseSize')
         }
         $enabled = Test-ActiveTheme $key
         $preferredSize=Get-AssetSize (Get-PreferredArrow $key $enabled)
         $themeSize=if ($enabled) {$preferredSize} else {0}
         $split=$themeSize -gt 0 -and $live -eq (Get-SystemBaseSize $themeSize)
-        $roleWidth=[LianMouse.ControlNative]::DisplaySharedWidth(32512)
+        $roleWidth=[LianCursor.ControlNative]::DisplaySharedWidth(32512)
         [pscustomobject]@{
             Enabled = $enabled
             Mode = 'Color'
@@ -360,7 +363,7 @@ function Get-ControllerState {
             Size = if ($themeSize) {$themeSize} else {$live}
             SystemBaseSize = $live
             DefaultSize = Get-DefaultDisplaySize $live
-            EffectiveSize = if($split){[int][Math]::Round($roleWidth*$live/32.0,[MidpointRounding]::AwayFromZero)}else{[LianMouse.ControlNative]::SharedWidth(32512)}
+            EffectiveSize = if($split){[int][Math]::Round($roleWidth*$live/32.0,[MidpointRounding]::AwayFromZero)}else{[LianCursor.ControlNative]::SharedWidth(32512)}
             EffectiveSizeIsEstimate = $split
             SharedWidthAtDisplayDpi = $roleWidth
             AvailableSizes = $sizes
@@ -377,7 +380,7 @@ function Write-Result([string]$message) {
 
 function Assert-Snapshot($saved) {
     if ($saved.Format -ne 1 -or $saved.Restored -isnot [bool] -or $saved.Active.Count -ne $activeNames.Count -or
-        $saved.Scheme.Name -cne $legacyName -or ($null -ne $saved.PublicScheme -and $saved.PublicScheme.Name -cne $themeName)) {
+        $saved.Scheme.Name -cne $legacyName -or ($null -ne $saved.PublicScheme -and $saved.PublicScheme.Name -cne $previousName) -or ($null -ne $saved.CursorScheme -and $saved.CursorScheme.Name -cne $themeName)) {
         throw '备份格式不正确，未修改现有指针。'
     }
     for ($i = 0; $i -lt $activeNames.Count; $i++) {
@@ -385,6 +388,7 @@ function Assert-Snapshot($saved) {
     }
     $entries = @($saved.Active) + @($saved.Scheme)
     if ($null -ne $saved.PublicScheme) { $entries += $saved.PublicScheme }
+    if ($null -ne $saved.CursorScheme) { $entries += $saved.CursorScheme }
     if ($null -ne $saved.Sizing) {
         if ($saved.Sizing.Base.Name -cne 'CursorBaseSize' -or $saved.Sizing.Step.Name -cne 'CursorSize' -or
             $saved.Sizing.Live -isnot [int] -or $saved.Sizing.Live -le 0) { throw '备份内的指针尺寸无效。' }
@@ -416,6 +420,7 @@ function Restore-Snapshot($saved) {
     foreach ($entry in $saved.Active) { Restore-Entry $cursorKey $entry }
     Restore-Entry $schemeKey $saved.Scheme
     if ($null -ne $saved.PublicScheme) { Restore-Entry $schemeKey $saved.PublicScheme }
+    if ($null -ne $saved.CursorScheme) { Restore-Entry $schemeKey $saved.CursorScheme }
 }
 
 function Restore-Sizing($sizing) {
@@ -428,14 +433,14 @@ function Restore-Sizing($sizing) {
 function Confirm-RestoredArrow($saved) {
     if ($null -eq $saved.Sizing -or $saved.Sizing.ArrowWidth -le 0) { return }
     $pixels=[int]$saved.Sizing.ArrowWidth
-    $width=[LianMouse.ControlNative]::SharedWidth(32512)
+    $width=[LianCursor.ControlNative]::SharedWidth(32512)
     if ($width -eq $pixels) { return }
     # 用户可能在不同缩放比例的显示器上恢复。基准值由 Set-LiveSize 单独核验。
     $base=[int]$saved.Sizing.Live
-    if ($width -gt 0 -and $width -in $base,([LianMouse.ControlNative]::MonitorPixels($base))) { return }
+    if ($width -gt 0 -and $width -in $base,([LianCursor.ControlNative]::MonitorPixels($base))) { return }
     $original=[Environment]::ExpandEnvironmentVariables([string]$saved.Active[2].Data)
-    if ([IO.File]::Exists($original)) { [LianMouse.ControlNative]::SetRole(32512,$original,$pixels) }
-    if ([LianMouse.ControlNative]::SharedWidth(32512) -ne $pixels) { throw 'Windows 未能恢复原箭头的显示尺寸。' }
+    if ([IO.File]::Exists($original)) { [LianCursor.ControlNative]::SetRole(32512,$original,$pixels) }
+    if ([LianCursor.ControlNative]::SharedWidth(32512) -ne $pixels) { throw 'Windows 未能恢复原箭头的显示尺寸。' }
 }
 
 function Get-ManagedRelative([string]$path) {
@@ -473,8 +478,10 @@ function Get-PreferredArrow($key,[bool]$active) {
     if ($null -eq $key) {return}
     $schemes=$key.OpenSubKey('Schemes')
     try {
-        $entry=Read-Entry $schemes $themeName
-        if (Test-OwnedScheme $entry) {return ([string]$entry.Data).Split(',')[0]}
+        foreach ($name in $themeName,$previousName,$legacyName) {
+            $entry=Read-Entry $schemes $name
+            if (Test-OwnedScheme $entry) {return ([string]$entry.Data).Split(',')[0]}
+        }
     } finally {if ($schemes) {$schemes.Dispose()}}
 }
 
@@ -489,7 +496,7 @@ function Test-ColorCache([string]$arrow) {
 
 function Test-ActiveTheme($key) {
     $name=(Read-Entry $key '').Data
-    if ($name -notin $themeName,$legacyName) { return $false }
+    if ($name -notin $themeName,$previousName,$legacyName) { return $false }
     $fields = @(foreach ($role in $roles) { [string](Read-Entry $key $role).Data })
     if (Test-OwnedFields $fields) { return $true }
     # 用户可以单独调整某个活动角色。仍由本程序持有的命名方案及其箭头可以识别此情形。
@@ -529,36 +536,46 @@ function Restore-NamedScheme($entry, $pen) {
     Restore-Entry $schemeKey $entry
 }
 
+function Restore-PreviousName($current,$original,$pen) {
+    if (Test-OwnedScheme $current) {
+        if ($original -and $original.Exists -and !(Test-OwnedScheme $original)) { Restore-NamedScheme $original $pen }
+        else { $schemeKey.DeleteValue($current.Name,$false) }
+    }
+}
+
 function Save-Backup($record) {
     $pending = Join-Path $dataDir 'original.pending.clixml'
     $record | Export-Clixml -LiteralPath $pending -Depth 6 -Force
     Assert-Snapshot (Import-Clixml -LiteralPath $pending)
-    if (-not [LianMouse.ControlNative]::MoveBackup($pending, $backupPath, 9)) {
+    if (-not [LianCursor.ControlNative]::MoveBackup($pending, $backupPath, 9)) {
         $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
         throw "Windows 未能保存指针备份（错误码 $code）。"
     }
 }
 
-function Set-LoginRefresh($key,$before,[bool]$enable) {
+function Update-LoginEntry($key,$before,[bool]$enable) {
     $exe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $prefix='"'+$exe+'" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'
     $suffix='" -Action Refresh'
     $command=$prefix+$PSCommandPath+$suffix
-    $installed=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE')
+    $installed=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-Cursor')
     try {$prior=if ($installed) {$installed.GetValue('InstalledRuntime')}} finally {if ($installed) {$installed.Dispose()}}
     if ($settingUpApp -and $PreviousRuntime) {$prior=$PreviousRuntime}
     # Windows limits a Run command line to 260 characters. An installer-managed
     # location can be resolved on login even when the chosen directory is long.
-    $viaRegistration='"'+$exe+'" -NoP -NonI -W Hidden -EP RemoteSigned -C "& (Join-Path (gp HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE).InstalledRuntime CursorTheme.ps1) -Action Refresh"'
+    $viaRegistration='"'+$exe+'" -NoP -NonI -W Hidden -EP RemoteSigned -C "& (Join-Path (gp HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-Cursor).InstalledRuntime CursorTheme.ps1) -Action Refresh"'
     if ($command.Length -gt 260 -and ($settingUpApp -or $prior -eq $PSScriptRoot)) {$command=$viaRegistration}
     if ($before.Exists) {
         $value=[string]$before.Data
-        $owned=$value -eq $command -or $value -eq $viaRegistration
+        $owned=$value -eq $command -or $value -eq $viaRegistration -or $value -eq $viaRegistration.Replace($themeName,$previousName)
         if (!$owned -and $value.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -and $value.EndsWith($suffix,[StringComparison]::OrdinalIgnoreCase)) {
             $path=$value.Substring($prefix.Length,$value.Length-$prefix.Length-$suffix.Length)
-            $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'LIAN-MOUSE\'
-            $owned=$path -eq $PSCommandPath -or ($path.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -and
-                $path.Substring($root.Length) -match '^[A-Z0-9_-]+\\CursorTheme\.ps1$')
+            $owned=$path -eq $PSCommandPath
+            foreach ($name in $themeName,$previousName) {
+                $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ($name+'\')
+                if ($path.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -and
+                    $path.Substring($root.Length) -match '^[A-Z0-9_-]+\\CursorTheme\.ps1$') { $owned=$true }
+            }
             if (!$owned) {
                 if ($prior -and [IO.Path]::IsPathRooted($prior)) {
                     $owned=$path -eq [IO.Path]::Combine($prior,'CursorTheme.ps1')
@@ -570,13 +587,18 @@ function Set-LoginRefresh($key,$before,[bool]$enable) {
             }
         }
         if (!$owned) {
-            if ($enable) { throw '已有其他程序占用了 LIAN-MOUSE 的登录项名称。' }
+            if ($enable) { throw '已有其他程序占用了 LIAN-Cursor 的登录项名称。' }
             return
         }
-        if (!$enable) { $key.DeleteValue($startupName,$false); return }
+        if (!$enable) { $key.DeleteValue($before.Name,$false); return }
         if ($value -eq $command) { return }
     }
-    if ($enable) { $key.SetValue($startupName,$command,[Microsoft.Win32.RegistryValueKind]::String) }
+    if ($enable) { $key.SetValue($before.Name,$command,[Microsoft.Win32.RegistryValueKind]::String) }
+}
+
+function Set-LoginRefresh($key,$before,[bool]$enable) {
+    Update-LoginEntry $key $before $enable
+    if ($previousLogin.Exists) { Update-LoginEntry $key $previousLogin $false }
 }
 
 $lock = $null
@@ -591,7 +613,7 @@ try {
     if (($sizeSpecified -and ($Size -notin $sizes -or $Action -in 'Restore','Refresh')) -or ($Action -eq 'SetSize' -and -not $sizeSpecified)) {
         throw ('可选指针尺寸为 ' + ($sizes -join '、') + ' 像素。')
     }
-    if ($Action -eq 'SetSize' -and -not (Get-ControllerState).Enabled) { throw '请先启用 LIAN-MOUSE，再调节尺寸。' }
+    if ($Action -eq 'SetSize' -and -not (Get-ControllerState).Enabled) { throw '请先启用 LIAN-Cursor，再调节尺寸。' }
     if ($Action -eq 'Refresh' -and -not (Get-ControllerState).Enabled) {return}
     if ($Action -eq 'Restore' -and -not [IO.Directory]::Exists($dataDir)) {
         if ((Get-ControllerState).Enabled) { throw '找不到启用前的备份，无法恢复原指针。' }
@@ -617,6 +639,13 @@ try {
     $schemeKey = $cursorKey.CreateSubKey('Schemes')
     $accessKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($sizeKeyPath)
     $before = Get-Snapshot
+    # Keep the first recovery snapshot intact on an ordinary rename. A pre-existing
+    # scheme under the new name also needs a recovery record before it is replaced.
+    if ($saved -and $null -eq $saved.CursorScheme) {
+        $priorCursor = if (Test-OwnedScheme $before.CursorScheme) { Read-Entry $null $themeName } else { $before.CursorScheme }
+        $saved | Add-Member -NotePropertyName CursorScheme -NotePropertyValue $priorCursor
+        if ($priorCursor.Exists) { Save-Backup $saved }
+    }
     $currentPen = $before.Active[2 + $penIndex]
     $pen = Get-PenForUpgrade $currentPen $saved
     $isActive = Test-ActiveTheme $cursorKey
@@ -628,18 +657,28 @@ try {
         if (!$isActive -and ($UpdateExisting -or $null -ne $saved)) {
             $startupKey=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($startupPath)
             $startupBefore=Read-Entry $startupKey $startupName
+            $previousLogin=Read-Entry $startupKey $previousStartup
             try {
-                if ($preferredSize -and !(Test-ColorCache $preferredArrow)) {
-                    . (Join-Path $PSScriptRoot 'SizeResources.ps1')
-                    $fixed=Get-ThemePaths $preferredSize
-                    $fixed[$penRole]=([string]$before.PublicScheme.Data).Split(',')[$penIndex]
-                    $fields=foreach ($role in $roles) {$fixed[$role]}
+                $previousScheme = @($before.CursorScheme,$before.PublicScheme,$before.Scheme) | Where-Object { Test-OwnedScheme $_ } | Select-Object -First 1
+                if ($previousScheme -and $preferredSize -and (!$before.CursorScheme.Exists -or (Test-OwnedScheme $before.CursorScheme))) {
+                    $fields = ([string]$previousScheme.Data).Split(',')
+                    if (!(Test-ColorCache $preferredArrow)) {
+                        . (Join-Path $PSScriptRoot 'SizeResources.ps1')
+                        $fixed=Get-ThemePaths $preferredSize
+                        $fixed[$penRole]=$fields[$penIndex]
+                        $fields=foreach ($role in $roles) {$fixed[$role]}
+                    }
                     $schemeKey.SetValue($themeName,($fields -join ','),[Microsoft.Win32.RegistryValueKind]::ExpandString)
+                    Restore-PreviousName $before.PublicScheme $saved.PublicScheme $pen
+                    Restore-PreviousName $before.Scheme $saved.Scheme $pen
                 }
                 Set-LoginRefresh $startupKey $startupBefore $false
             } catch {
+                Restore-Entry $schemeKey $before.CursorScheme
                 Restore-Entry $schemeKey $before.PublicScheme
+                Restore-Entry $schemeKey $before.Scheme
                 Restore-Entry $startupKey $startupBefore
+                Restore-Entry $startupKey $previousLogin
                 throw
             }
             Write-Result '已保留当前鼠标指针。'
@@ -664,12 +703,12 @@ try {
         $Size=$preferredSize
         $sizeSpecified=$true
     }
-    $isRegistered = Test-OwnedScheme $before.PublicScheme
+    $isRegistered = Test-OwnedScheme $before.CursorScheme
     $oldRegistered = Test-OwnedScheme $before.Scheme
     $activating = $Action -in 'Install','SetSize'
-    if ($Action -eq 'SetSize' -and -not $isActive) { throw '请先启用 LIAN-MOUSE，再调节尺寸。' }
+    if ($Action -eq 'SetSize' -and -not $isActive) { throw '请先启用 LIAN-Cursor，再调节尺寸。' }
     if ($activating -and $isActive -and $null -eq $saved) {
-        throw '找不到启用前的备份。请在 Windows 鼠标设置中选好希望恢复的方案，再启用 LIAN-MOUSE。'
+        throw '找不到启用前的备份。请在 Windows 鼠标设置中选好希望恢复的方案，再启用 LIAN-Cursor。'
     }
     if ($activating) {
         if (-not $sizeSpecified) {
@@ -683,18 +722,20 @@ try {
         $baseline = Get-Snapshot
         if ($null -ne $saved) {
             if ($oldRegistered) { $baseline.Scheme = $saved.Scheme }
-            if ($isRegistered -and $null -ne $saved.PublicScheme) { $baseline.PublicScheme = $saved.PublicScheme }
+            if ((Test-OwnedScheme $before.PublicScheme) -and $saved.PublicScheme) { $baseline.PublicScheme = $saved.PublicScheme }
+            if ($isRegistered -and $null -ne $saved.CursorScheme) { $baseline.CursorScheme = $saved.CursorScheme }
         }
         if (Test-LegacyPen $baseline.Active[2 + $penIndex].Data) { $baseline.Active[2 + $penIndex] = $pen }
         Save-Backup $baseline
         $saved = $baseline
-    } elseif ($activating -and ($null -eq $saved.Sizing -or $null -eq $saved.PublicScheme)) {
+    } elseif ($activating -and ($null -eq $saved.Sizing -or $null -eq $saved.CursorScheme)) {
         if ($null -eq $saved.Sizing) { $saved | Add-Member -NotePropertyName Sizing -NotePropertyValue $before.Sizing -Force }
-        if ($null -eq $saved.PublicScheme) { $saved | Add-Member -NotePropertyName PublicScheme -NotePropertyValue $before.PublicScheme -Force }
+        if ($null -eq $saved.CursorScheme) { $saved | Add-Member -NotePropertyName CursorScheme -NotePropertyValue $before.CursorScheme -Force }
         Save-Backup $saved
     }
     $startupKey=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($startupPath)
     $startupBefore=Read-Entry $startupKey $startupName
+    $previousLogin=Read-Entry $startupKey $previousStartup
     if ($Action -eq 'Restore' -and $saved.Restored -and -not $isActive -and (!$RemoveScheme -or !$isRegistered)) {
         Set-LoginRefresh $startupKey $startupBefore $false
         Write-Result '当前已使用其他鼠标指针。'
@@ -724,16 +765,14 @@ try {
                 }
                 Restore-Entry $cursorKey $pen
             }
-            if ($isRegistered -and $null -ne $saved.PublicScheme) {
-                if ($saved.PublicScheme.Exists) { Restore-NamedScheme $saved.PublicScheme $pen }
+            if ($isRegistered -and $null -ne $saved.CursorScheme) {
+                if ($saved.CursorScheme.Exists) { Restore-NamedScheme $saved.CursorScheme $pen }
                 elseif ($RemoveScheme) { $schemeKey.DeleteValue($themeName,$false) }
-                else { Restore-NamedScheme $before.PublicScheme $pen }
+                else { Restore-NamedScheme $before.CursorScheme $pen }
             }
         }
-        if ($oldRegistered) {
-            if ($saved.Scheme.Exists -and -not (Test-OwnedScheme $saved.Scheme)) { Restore-NamedScheme $saved.Scheme $pen }
-            else { $schemeKey.DeleteValue($legacyName,$false) }
-        }
+        Restore-PreviousName $before.PublicScheme $saved.PublicScheme $pen
+        Restore-PreviousName $before.Scheme $saved.Scheme $pen
         if ($activating -or $isActive) { Update-CursorDisplay }
         if ($activating) { Confirm-LiveRoles $paths $Size }
         elseif ($isActive) { Confirm-RestoredArrow $saved }
@@ -746,6 +785,7 @@ try {
         $reason = $_.Exception.Message
         try {
             Restore-Entry $startupKey $startupBefore
+            Restore-Entry $startupKey $previousLogin
             Restore-Snapshot $before
             Update-CursorDisplay
             if ($previousThemeSize) {Restore-ThemeRoles $before.Active $previousThemeSize}
@@ -758,7 +798,7 @@ try {
         if ($isActive) { Write-Result '已恢复安装前的鼠标指针。' }
         else { Write-Result '已保留当前使用的鼠标指针。' }
     } else {
-        Write-Result '已应用 LIAN-MOUSE 鼠标指针。'
+        Write-Result '已应用 LIAN-Cursor 鼠标指针。'
     }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

@@ -1,7 +1,8 @@
 (() => {
   if (window !== window.top || !["http:", "https:"].includes(location.protocol)) return;
-  if (globalThis.lianMouseImageGrip?.enabled) return;
-  const hands = globalThis.lianMouseHands;
+  // An already open tab may still have the previous extension's pan listener.
+  if (globalThis.lianCursorImageGrip?.enabled || globalThis.lianMouseImageGrip?.enabled) return;
+  const hands = globalThis.lianCursorHands;
   const token = "data-lian-pan-" + crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
   const origin = location.origin;
 
@@ -227,11 +228,11 @@
   const detach = attach(window);
   function stop() {
     detach(); chrome.runtime.onMessage.removeListener(revoke);
-    globalThis.lianMouseImageGrip.enabled = false;
+    globalThis.lianCursorImageGrip.enabled = false;
   }
   function revoke(message) {
     if (message.type === "lian-site-off" && message.pattern === location.protocol+"//"+location.hostname+"/*") stop();
   }
   chrome.runtime.onMessage.addListener(revoke);
-  globalThis.lianMouseImageGrip = {enabled:true, stop};
+  globalThis.lianCursorImageGrip = {enabled:true, stop};
 })();

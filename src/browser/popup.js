@@ -9,7 +9,7 @@ function display() {
 }
 async function refresh() {
   const state = await chrome.scripting.executeScript({target: {tabId}, func: () =>
-    Boolean(globalThis.lianMouseImageGrip?.enabled)});
+    Boolean((globalThis.lianCursorImageGrip ?? globalThis.lianMouseImageGrip)?.enabled)});
   here = state[0].result;
   const installed = await chrome.scripting.getRegisteredContentScripts();
   always = installed.some(script => script.matches.includes(pattern)) &&
@@ -20,7 +20,7 @@ async function pageState(enabled) {
   if (enabled) {
     await chrome.scripting.executeScript({target: {tabId}, files: ["hands.js", "images.js"]});
   } else {
-    await chrome.scripting.executeScript({target: {tabId}, func: () => globalThis.lianMouseImageGrip?.stop()});
+    await chrome.scripting.executeScript({target: {tabId}, func: () => (globalThis.lianCursorImageGrip ?? globalThis.lianMouseImageGrip)?.stop()});
   }
 }
 function failure() {

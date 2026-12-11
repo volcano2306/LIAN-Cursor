@@ -14,7 +14,7 @@ static NSNumber *PreferredSize(void) {
 }
 
 static NSString *CapePath(void) {
-    return [NSBundle.mainBundle pathForResource:@"LIAN-MOUSE" ofType:@"cape"];
+    return [NSBundle.mainBundle pathForResource:@"LIAN-Cursor" ofType:@"cape"];
 }
 
 static NSTask *Engine(NSArray<NSString *> *arguments) {
@@ -67,11 +67,11 @@ static int CommandLine(NSArray<NSString *> *args) {
         if (cape) arguments = @[@"test", cape];
     } else {
         BOOL help = [command isEqualToString:@"--help"] && args.count == 1;
-        fprintf(help ? stdout : stderr, "LIAN-MOUSE  --apply [points] | --restore | --status | --check | --check-ui\n");
+        fprintf(help ? stdout : stderr, "LIAN-Cursor  --apply [points] | --restore | --status | --check | --check-ui\n");
         return help ? 0 : 2;
     }
     if (!arguments) {
-        fputs("应用内缺少 LIAN-MOUSE.cape。\n", stderr);
+        fputs("应用内缺少 LIAN-Cursor.cape。\n", stderr);
         return 1;
     }
     NSTask *task = Engine(arguments);
@@ -126,20 +126,20 @@ static NSView *Spacer(void) {
     NSMenu *bar = [[NSMenu alloc] init];
     NSMenuItem *item = [[NSMenuItem alloc] init];
     [bar addItem:item];
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"LIAN-MOUSE"];
-    [menu addItemWithTitle:@"退出 LIAN-MOUSE" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"LIAN-Cursor"];
+    [menu addItemWithTitle:@"退出 LIAN-Cursor" action:@selector(terminate:) keyEquivalent:@"q"];
     item.submenu = menu;
     NSApp.mainMenu = bar;
 
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 454, 262)
                                               styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                 backing:NSBackingStoreBuffered defer:NO];
-    self.window.title = @"LIAN-MOUSE";
+    self.window.title = @"LIAN-Cursor";
     self.window.releasedWhenClosed = NO;
     self.window.delegate = self;
     NSView *content = self.window.contentView;
 
-    NSTextField *title = [NSTextField labelWithString:@"LIAN-MOUSE"];
+    NSTextField *title = [NSTextField labelWithString:@"LIAN-Cursor"];
     title.font = [NSFont systemFontOfSize:24 weight:NSFontWeightSemibold];
     self.statusLabel = [NSTextField labelWithString:@"正在读取光标状态…"];
     self.statusLabel.textColor = NSColor.secondaryLabelColor;
@@ -225,7 +225,7 @@ static NSView *Spacer(void) {
 - (void)apply:(id)sender {
     NSString *path = CapePath();
     if (!path) {
-        [self alert:@"光标文件缺失" detail:@"请重新复制完整的 LIAN-MOUSE 应用。"];
+        [self alert:@"光标文件缺失" detail:@"请重新复制完整的 LIAN-Cursor 应用。"];
         return;
     }
     NSNumber *size = [self selectedSize];
@@ -237,7 +237,7 @@ static NSView *Spacer(void) {
 - (void)openPreview:(id)sender {
     NSURL *file = [NSBundle.mainBundle URLForResource:@"Preview" withExtension:@"html"];
     if (!file || ![NSWorkspace.sharedWorkspace openURL:file])
-        [self alert:@"未能打开光标预览" detail:@"请确认已复制完整的 LIAN-MOUSE 应用，并已设置默认浏览器。"];
+        [self alert:@"未能打开光标预览" detail:@"请确认已复制完整的 LIAN-Cursor 应用，并已设置默认浏览器。"];
 }
 
 - (void)runAction:(NSArray<NSString *> *)action size:(NSNumber *)size {
@@ -295,28 +295,28 @@ static NSView *Spacer(void) {
     NSNumber *readOnly = nil;
     [app getResourceValue:&readOnly forKey:NSURLVolumeIsReadOnlyKey error:NULL];
     if (readOnly.boolValue || [app.pathComponents containsObject:@"AppTranslocation"]) {
-        [self alert:@"请先复制应用" detail:@"把 LIAN-MOUSE 拖入“应用程序”或你选择的文件夹，从那里打开，再创建桌面替身。"];
+        [self alert:@"请先复制应用" detail:@"把 LIAN-Cursor 拖入“应用程序”或你选择的文件夹，从那里打开，再创建桌面替身。"];
         return;
     }
     NSURL *desktop = [manager URLsForDirectory:NSDesktopDirectory inDomains:NSUserDomainMask].firstObject;
-    NSURL *target = [desktop URLByAppendingPathComponent:@"LIAN-MOUSE"];
+    NSURL *target = [desktop URLByAppendingPathComponent:@"LIAN-Cursor"];
     if ([manager fileExistsAtPath:target.path]) {
         NSURL *existing = [NSURL URLByResolvingAliasFileAtURL:target options:NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting error:NULL];
         if (existing && [existing.URLByStandardizingPath.URLByResolvingSymlinksInPath isEqual:app.URLByStandardizingPath.URLByResolvingSymlinksInPath]) {
-            [self alert:@"桌面替身已就绪" detail:@"桌面的 LIAN-MOUSE 已指向这个应用。"];
+            [self alert:@"桌面替身已就绪" detail:@"桌面的 LIAN-Cursor 已指向这个应用。"];
             return;
         }
-        [self alert:@"桌面已有同名项目" detail:@"如需创建新的替身，请先移动或重命名桌面的 LIAN-MOUSE。"];
+        [self alert:@"桌面已有同名项目" detail:@"如需创建新的替身，请先移动或重命名桌面的 LIAN-Cursor。"];
         return;
     }
     NSError *error = nil;
     NSURL *stage = [manager URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask appropriateForURL:desktop create:YES error:&error];
-    NSURL *file = [stage URLByAppendingPathComponent:@"LIAN-MOUSE"];
+    NSURL *file = [stage URLByAppendingPathComponent:@"LIAN-Cursor"];
     NSData *bookmark = file ? [app bookmarkDataWithOptions:NSURLBookmarkCreationSuitableForBookmarkFile includingResourceValuesForKeys:nil relativeToURL:nil error:&error] : nil;
     BOOL saved = bookmark && [NSURL writeBookmarkData:bookmark toURL:file options:0 error:&error] && [manager moveItemAtURL:file toURL:target error:&error];
     if (stage) [manager removeItemAtURL:stage error:NULL];
     [self alert:saved ? @"已创建桌面替身" : @"未能创建桌面替身"
-          detail:saved ? @"双击桌面的 LIAN-MOUSE，即可调节光标或恢复原光标。" : error.localizedDescription];
+          detail:saved ? @"双击桌面的 LIAN-Cursor，即可调节光标或恢复原光标。" : error.localizedDescription];
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)window {

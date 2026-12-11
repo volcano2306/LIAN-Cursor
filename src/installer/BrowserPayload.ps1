@@ -5,13 +5,27 @@ param(
     [Parameter(Mandatory)][ValidateSet('Installer','Portable')][string]$Owner,
     [string]$Source,
     [string]$License,
-    [string]$StateRoot = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'LIAN-MOUSE'),
+    [string]$StateRoot,
     [string]$RollbackDir
 )
 $ErrorActionPreference = 'Stop'
+$format = 'volcano2306.LIAN-Cursor.BrowserGrab/1'
+$legacyFormat = 'volcano2306.LIAN-MOUSE.BrowserGrab/1'
+if (!$StateRoot) {
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    $StateRoot = Join-Path $local 'LIAN-Cursor'
+    $legacy = Join-Path $local 'LIAN-MOUSE'
+    # Registered unpacked extensions must stay at the path previously selected in the browser.
+    if (![IO.File]::Exists((Join-Path $StateRoot 'BrowserGrab.files.json')) -and
+        [IO.File]::Exists((Join-Path $legacy 'BrowserGrab.files.json'))) {
+        try {
+            $indexData = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $legacy 'BrowserGrab.files.json')))
+            if ($indexData.Format -ceq $legacyFormat) { $StateRoot=$legacy; $format=$legacyFormat }
+        } catch {}
+    }
+}
 $folder = Join-Path $StateRoot 'BrowserGrab'
 $index = Join-Path $StateRoot 'BrowserGrab.files.json'
-$format = 'volcano2306.LIAN-MOUSE.BrowserGrab/1'
 $scratch = if ($RollbackDir) { $RollbackDir } else { Join-Path ([IO.Path]::GetTempPath()) ('lian-browser-'+[guid]::NewGuid().ToString('N')) }
 $journal = Join-Path $scratch 'changes.json'
 
@@ -81,7 +95,7 @@ try {
     $owners = @()
     if ([IO.File]::Exists($index)) {
         try { $state = Read-JsonFile $index } catch { Write-Output 'Existing unmanaged ownership file preserved.'; return }
-        if ($state.Format -cne $format -or !$state.Files -or !$state.Owners) { Write-Output 'Existing unmanaged ownership file preserved.'; return }
+        if ($state.Format -cnotin @($format,$legacyFormat) -or !$state.Files -or !$state.Owners) { Write-Output 'Existing unmanaged ownership file preserved.'; return }
         foreach ($entry in $state.Files) {
             Check-Name $entry.Name
             if ($entry.Hash -notmatch '^[0-9a-f]{64}$') { throw 'Invalid extension file hash.' }

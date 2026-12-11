@@ -3,12 +3,13 @@ name: Windows installer
 on:
   push:
     paths:
-      - 'LIAN-MOUSE-Setup.exe'
+      - 'LIAN-Cursor-Setup.exe'
       - 'LICENSE'
       - 'src/app/**'
       - 'src/browser/**'
       - 'src/installer/**'
       - 'tests/Test-Installer.ps1'
+      - 'tests/Test-RenameUpgrade.ps1'
       - 'tests/test-browser-pan.cjs'
       - 'tests/browser-pan-fixture.html'
       - '.github/workflows/windows-installer.yml'
@@ -30,10 +31,33 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the offline payload in the submitted EXE
-        run: .\tests\Test-Installer.ps1 -Mode Archive -Installer .\LIAN-MOUSE-Setup.exe -Payload .\src\app
+        run: .\tests\Test-Installer.ps1 -Mode Archive -Installer .\LIAN-Cursor-Setup.exe -Payload .\src\app
       - name: Pan a zoomed image with the themed hand in Edge
         run: |
           $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
           node .\tests\test-browser-pan.cjs --browser $edge --test-origin --dpr 2
       - name: Install, reinstall and uninstall in a clean Windows profile
-        run: .\tests\Test-Installer.ps1 -Mode Lifecycle -Installer .\LIAN-MOUSE-Setup.exe -Payload .\src\app
+        run: .\tests\Test-Installer.ps1 -Mode Lifecycle -Installer .\LIAN-Cursor-Setup.exe -Payload .\src\app
+
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [Enabled, Disabled]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve the shipped v1.0.3 installer
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 84541956efa9ef21a6d31afe7ac880412d58b8d5
+          path: previous-release
+          sparse-checkout: LIAN-MOUSE-Setup.exe
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Upgrade the existing installation and restore the original cursors
+        shell: powershell
+        run: .\tests\Test-RenameUpgrade.ps1 -PreviousInstaller .\previous-release\LIAN-MOUSE-Setup.exe -Installer .\LIAN-Cursor-Setup.exe -State ${{ matrix.state }}

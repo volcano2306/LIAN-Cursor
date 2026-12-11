@@ -9,19 +9,21 @@ SetCompressor /SOLID lzma
 !include "x64.nsh"
 !include "${PAYLOAD_INCLUDE}"
 
-!define P "LIAN-MOUSE"
-!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE"
+!define P "LIAN-Cursor"
+!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-Cursor"
+!define OLDKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE"
+; Preserve the package identity and installation lock across the rename.
 !define OWNER "volcano2306.LIAN-MOUSE.7942e792"
 !define MUI_ICON "${PRODUCTICON}"
 !define MUI_UNICON "${PRODUCTICON}"
 Name "${P}"
 OutFile "${ARTIFACT}"
-InstallDir "$LOCALAPPDATA\Programs\LIAN-MOUSE"
+InstallDir "$LOCALAPPDATA\Programs\LIAN-Cursor"
 InstallDirRegKey HKCU "${KEY}" "InstallLocation"
 BrandingText "${P}"
 VIProductVersion "${RELEASE}.0"
-VIAddVersionKey /LANG=1033 "ProductName" "LIAN-MOUSE"
-VIAddVersionKey /LANG=1033 "FileDescription" "LIAN-MOUSE offline cursor installer"
+VIAddVersionKey /LANG=1033 "ProductName" "LIAN-Cursor"
+VIAddVersionKey /LANG=1033 "FileDescription" "LIAN-Cursor offline cursor installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${RELEASE}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${RELEASE}"
 VIAddVersionKey /LANG=1033 "CompanyName" "volcano2306"
@@ -36,10 +38,10 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "volcano2306"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString DirectoryIntro ${LANG_ENGLISH} "Choose where to install LIAN-MOUSE. Non-commercial use only. You may modify and share the project under the terms in LICENSE.txt."
-LangString DirectoryIntro ${LANG_SIMPCHINESE} "选择 LIAN-MOUSE 的安装位置。本项目仅限非商业用途，可按许可条款修改和分享。完整许可随程序保存在 LICENSE.txt 中。"
-LangString Busy ${LANG_ENGLISH} "A LIAN-MOUSE installation is already running."
-LangString Busy ${LANG_SIMPCHINESE} "另一个 LIAN-MOUSE 安装或卸载操作正在进行。"
+LangString DirectoryIntro ${LANG_ENGLISH} "Choose where to install LIAN-Cursor. Non-commercial use only. You may modify and share the project under the terms in LICENSE.txt."
+LangString DirectoryIntro ${LANG_SIMPCHINESE} "选择 LIAN-Cursor 的安装位置。本项目仅限非商业用途，可按许可条款修改和分享。完整许可随程序保存在 LICENSE.txt 中。"
+LangString Busy ${LANG_ENGLISH} "A LIAN-Cursor installation is already running."
+LangString Busy ${LANG_SIMPCHINESE} "另一个 LIAN-Cursor 安装或卸载操作正在进行。"
 LangString BadPath ${LANG_ENGLISH} "Choose a folder where you can create files. Setup will preserve unrelated files."
 LangString BadPath ${LANG_SIMPCHINESE} "请选择有写入权限的文件夹，安装程序会保留已有的其他文件。"
 LangString Collision ${LANG_ENGLISH} "The destination contains a shortcut or uninstaller that belongs to another installation. Choose another location or rename the conflicting item."
@@ -58,6 +60,7 @@ Var OldRuntime
 Var OldVersion
 Var Valid
 Var MutexHandle
+Var LegacyRegistration
 Var MovedLink
 Var MovedUninstaller
 Var HadLink
@@ -86,6 +89,14 @@ Function ${PREFIX}InitEnvironment
   ReadRegStr $OldRoot HKCU "${KEY}" "InstallLocation"
   ReadRegStr $OldRuntime HKCU "${KEY}" "InstalledRuntime"
   ReadRegStr $OldVersion HKCU "${KEY}" "DisplayVersion"
+  ${If} $OldRoot == ""
+    ReadRegStr $OldRoot HKCU "${OLDKEY}" "InstallLocation"
+    ReadRegStr $OldRuntime HKCU "${OLDKEY}" "InstalledRuntime"
+    ReadRegStr $OldVersion HKCU "${OLDKEY}" "DisplayVersion"
+    ${If} $OldRoot != ""
+      StrCpy $LegacyRegistration 1
+    ${EndIf}
+  ${EndIf}
   StrCpy $Valid "0"
   ${If} $OldRoot != ""
   ${AndIf} $OldRuntime != ""
@@ -104,6 +115,17 @@ FunctionEnd
 
 Function .onInit
   Call InitEnvironment
+  ${If} $LegacyRegistration == 1
+  ${AndIf} $Valid == 1
+    ; NSIS removes its final /D= parameter from $CMDLINE.
+    System::Call 'kernel32::GetCommandLineW() w.r0'
+    ClearErrors
+    ${GetOptions} $0 "/D=" $1
+    ${If} ${Errors}
+      StrCpy $INSTDIR "$OldRoot"
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
   ${If} $OldRoot != ""
   ${AndIf} $Valid != "1"
     MessageBox MB_OK|MB_ICONSTOP "$(UnknownInstall)" /SD IDOK
@@ -115,6 +137,7 @@ FunctionEnd
 Function un.onInit
   Call un.InitEnvironment
   ${If} $Valid != "1"
+  ${OrIf} $LegacyRegistration == 1
   ${OrIf} $OldRoot != $INSTDIR
     MessageBox MB_OK|MB_ICONSTOP "$(UnknownInstall)" /SD IDOK
     SetErrorLevel 2
@@ -126,7 +149,7 @@ FunctionEnd
   WriteRegStr HKCU "${KEY}" "DisplayName" "${P}"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${AVersion}"
   WriteRegStr HKCU "${KEY}" "Publisher" "volcano2306"
-  WriteRegStr HKCU "${KEY}" "URLInfoAbout" "https://github.com/volcano2306/LIAN-MOUSE"
+  WriteRegStr HKCU "${KEY}" "URLInfoAbout" "https://github.com/volcano2306/LIAN-Cursor"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" '"${ARuntime}\app.ico",0'
   WriteRegStr HKCU "${KEY}" "InstallLocation" "${ARoot}"
   WriteRegStr HKCU "${KEY}" "InstalledRuntime" "${ARuntime}"
@@ -150,9 +173,9 @@ Function Rollback
   ${EndIf}
   ${If} $MovedLink == 1
     ${If} $HadLink == 1
-      CopyFiles /SILENT "$PLUGINSDIR\old-link.lnk" "$DESKTOP\LIAN-MOUSE.lnk"
+      CopyFiles /SILENT "$PLUGINSDIR\old-link.lnk" "$DESKTOP\LIAN-Cursor.lnk"
     ${Else}
-      Delete "$DESKTOP\LIAN-MOUSE.lnk"
+      Delete "$DESKTOP\LIAN-Cursor.lnk"
     ${EndIf}
   ${EndIf}
   ${If} $MovedUninstaller == 1
@@ -173,13 +196,20 @@ Function .onInstFailed
   Call Rollback
 FunctionEnd
 
-Section "LIAN-MOUSE" Main
+Section "LIAN-Cursor" Main
   InitPluginsDir
-  ${If} ${FileExists} "$DESKTOP\LIAN-MOUSE.lnk"
+  SetOutPath "$PLUGINSDIR"
+  File "Test-ProductShortcut.ps1"
+  ${If} ${FileExists} "$DESKTOP\LIAN-Cursor.lnk"
     ${If} $Valid != "1"
       Goto collision
     ${EndIf}
-    !insertmacro CopyChecked "$DESKTOP\LIAN-MOUSE.lnk" "$PLUGINSDIR\old-link.lnk" noaccess
+    nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\Test-ProductShortcut.ps1" -Link "$DESKTOP\LIAN-Cursor.lnk" -Runtime "$OldRuntime"'
+    Pop $0
+    Pop $1
+    StrCmp $0 0 +2
+      Goto collision
+    !insertmacro CopyChecked "$DESKTOP\LIAN-Cursor.lnk" "$PLUGINSDIR\old-link.lnk" noaccess
     StrCpy $HadLink 1
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\Uninstall.exe"
@@ -211,13 +241,13 @@ Section "LIAN-MOUSE" Main
   !insertmacro ExtractPayload "$ActualDir"
   ClearErrors
   SetOutPath "$ActualDir"
-  CreateShortCut "$PLUGINSDIR\new-link.lnk" "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "$ActualDir\ChooseSize.ps1"' "$ActualDir\app.ico" 0 SW_SHOWNORMAL "" "LIAN-MOUSE"
+  CreateShortCut "$PLUGINSDIR\new-link.lnk" "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "$ActualDir\ChooseSize.ps1"' "$ActualDir\app.ico" 0 SW_SHOWNORMAL "" "LIAN-Cursor"
   IfErrors noaccess
   WriteUninstaller "$PLUGINSDIR\new-uninstall.exe"
   IfErrors noaccess
   !insertmacro CopyChecked "$PLUGINSDIR\new-uninstall.exe" "$INSTDIR\Uninstall.exe" noaccess
   StrCpy $MovedUninstaller 1
-  !insertmacro CopyChecked "$PLUGINSDIR\new-link.lnk" "$DESKTOP\LIAN-MOUSE.lnk" noaccess
+  !insertmacro CopyChecked "$PLUGINSDIR\new-link.lnk" "$DESKTOP\LIAN-Cursor.lnk" noaccess
   StrCpy $MovedLink 1
   SetOutPath "$PLUGINSDIR"
   File "BrowserPayload.ps1"
@@ -248,6 +278,17 @@ Section "LIAN-MOUSE" Main
     StrCpy $MovedLink 0
     StrCpy $MovedUninstaller 0
     SetOutPath "$TEMP"
+    ${If} $LegacyRegistration == 1
+      ${If} ${FileExists} "$DESKTOP\LIAN-MOUSE.lnk"
+        nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\Test-ProductShortcut.ps1" -Link "$DESKTOP\LIAN-MOUSE.lnk" -Runtime "$OldRuntime"'
+        Pop $0
+        Pop $1
+        ${If} $0 == 0
+          Delete "$DESKTOP\LIAN-MOUSE.lnk"
+        ${EndIf}
+      ${EndIf}
+      DeleteRegKey HKCU "${OLDKEY}"
+    ${EndIf}
     ${If} $Valid == "1"
       ReadINIStr $0 "$OldRuntime\.lian-mouse.ini" "Package" "CursorPacks"
       ${If} $0 == ""
@@ -263,7 +304,9 @@ Section "LIAN-MOUSE" Main
     SetErrorLevel 0
     Goto done
   registrationFailed:
-    ${If} $Valid == "1"
+    ${If} $LegacyRegistration == 1
+      DeleteRegKey HKCU "${KEY}"
+    ${ElseIf} $Valid == "1"
       !insertmacro Register "$OldRoot" "$OldRuntime" "$OldVersion"
     ${Else}
       DeleteRegKey HKCU "${KEY}"
@@ -286,6 +329,7 @@ Section "Uninstall"
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "BrowserPayload.ps1"
+  File "Test-ProductShortcut.ps1"
   ; PowerShell Add-Type resolves assemblies from the current directory. The
   ; NSIS plugin directory contains a native System.dll with the same name.
   SetOutPath "$OldRuntime"
@@ -306,8 +350,13 @@ Section "Uninstall"
     Abort
   ${EndIf}
   SetOutPath "$TEMP"
+  nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\Test-ProductShortcut.ps1" -Link "$DESKTOP\LIAN-Cursor.lnk" -Runtime "$OldRuntime"'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    Delete "$DESKTOP\LIAN-Cursor.lnk"
+  ${EndIf}
   !insertmacro RemovePayload "$OldRuntime"
-  Delete "$DESKTOP\LIAN-MOUSE.lnk"
   DeleteRegKey HKCU "${KEY}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR\app"

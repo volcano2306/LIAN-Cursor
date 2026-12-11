@@ -7,15 +7,15 @@ out="$(cd "$out" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 stage="$work/disk"
-contents="$stage/LIAN-MOUSE.app/Contents"
+contents="$stage/LIAN-Cursor.app/Contents"
 res="$contents/Resources"
 mkdir -p "$res" "$contents/MacOS" "$contents/Helpers"
 cp "$src/Info.plist" "$contents/"
 cp "$src/Mousecape-LICENSE.txt" "$res/"
 cp "$src/../../LICENSE" "$res/LICENSE.txt"
 cp "$res/LICENSE.txt" "$stage/LICENSE.txt"
-python3 "$src/build-theme.py" "$res/LIAN-MOUSE.cape" --preview "$res/Preview.png"
-python3 "$src/build-preview.py" "$res/LIAN-MOUSE.cape" "$res/Preview.html"
+python3 "$src/build-theme.py" "$res/LIAN-Cursor.cape" --preview "$res/Preview.png"
+python3 "$src/build-preview.py" "$res/LIAN-Cursor.cape" "$res/Preview.html"
 
 # The Windows icon already contains the project artwork as lossless PNGs.
 iconset="$work/AppIcon.iconset"
@@ -43,11 +43,11 @@ iconutil -c icns "$iconset" -o "$res/AppIcon.icns"
 
 flags=(-fobjc-arc -Os -mmacosx-version-min=15.0 -arch arm64 -arch x86_64 -framework Cocoa -framework CoreGraphics -framework ImageIO)
 xcrun clang "${flags[@]}" "$src/Engine.m" -o "$contents/Helpers/engine"
-xcrun clang "${flags[@]}" "$src/Main.m" -o "$contents/MacOS/LIAN-MOUSE"
+xcrun clang "${flags[@]}" "$src/Main.m" -o "$contents/MacOS/LIAN-Cursor"
 codesign --force --sign - --timestamp=none "$contents/Helpers/engine"
-codesign --force --sign - --timestamp=none "$stage/LIAN-MOUSE.app"
-codesign --verify --deep --strict "$stage/LIAN-MOUSE.app"
+codesign --force --sign - --timestamp=none "$stage/LIAN-Cursor.app"
+codesign --verify --deep --strict "$stage/LIAN-Cursor.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -ov -quiet -volname LIAN-MOUSE -srcfolder "$stage" -format UDZO -fs HFS+ "$out/LIAN-MOUSE-macOS.dmg"
-cp "$res/LIAN-MOUSE.cape" "$out/LIAN-MOUSE.cape"
-(cd "$out" && shasum -a 256 LIAN-MOUSE-macOS.dmg LIAN-MOUSE.cape > SHA256SUMS.txt)
+hdiutil create -ov -quiet -volname LIAN-Cursor -srcfolder "$stage" -format UDZO -fs HFS+ "$out/LIAN-Cursor-macOS.dmg"
+cp "$res/LIAN-Cursor.cape" "$out/LIAN-Cursor.cape"
+(cd "$out" && shasum -a 256 LIAN-Cursor-macOS.dmg LIAN-Cursor.cape > SHA256SUMS.txt)

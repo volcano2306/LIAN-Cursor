@@ -7,13 +7,13 @@ set -euo pipefail
 project="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$1"
 shasum -a 256 -c SHA256SUMS.txt
-hdiutil verify LIAN-MOUSE-macOS.dmg
+hdiutil verify LIAN-Cursor-macOS.dmg
 work="$(mktemp -d)"
 mount="$work/disk"
 mkdir "$mount"
-hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" LIAN-MOUSE-macOS.dmg
-app="$work/LIAN-MOUSE.app"
-cli="$app/Contents/MacOS/LIAN-MOUSE"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" LIAN-Cursor-macOS.dmg
+app="$work/LIAN-Cursor.app"
+cli="$app/Contents/MacOS/LIAN-Cursor"
 cleanup() {
   if [[ -x "$cli" ]]; then "$cli" --restore || true; fi
   hdiutil detach -quiet "$mount" || true
@@ -21,17 +21,22 @@ cleanup() {
 }
 trap cleanup EXIT
 test "$(readlink "$mount/Applications")" = /Applications
-ditto "$mount/LIAN-MOUSE.app" "$app"
-cmp "$app/Contents/Resources/LIAN-MOUSE.cape" LIAN-MOUSE.cape
+ditto "$mount/LIAN-Cursor.app" "$app"
+cmp "$app/Contents/Resources/LIAN-Cursor.cape" LIAN-Cursor.cape
 cmp "$project/LICENSE" "$mount/LICENSE.txt"
 cmp "$project/LICENSE" "$app/Contents/Resources/LICENSE.txt"
-python3 - "$project/LICENSE" LIAN-MOUSE.cape <<'PY'
+python3 - "$project/LICENSE" LIAN-Cursor.cape "$app/Contents/Info.plist" <<'PY'
 from pathlib import Path
 import plistlib, sys
-assert plistlib.loads(Path(sys.argv[2]).read_bytes())["LIANUsageNotice"] == Path(sys.argv[1]).read_text(encoding="utf-8")
+cape = plistlib.loads(Path(sys.argv[2]).read_bytes())
+info = plistlib.loads(Path(sys.argv[3]).read_bytes())
+assert cape["LIANUsageNotice"] == Path(sys.argv[1]).read_text(encoding="utf-8")
+assert info["CFBundleName"] == info["CFBundleDisplayName"] == info["CFBundleExecutable"] == cape["CapeName"] == "LIAN-Cursor"
+assert info["CFBundleShortVersionString"] == cape["LIANReleaseVersion"] == "1.0.4"
+assert info["CFBundleIdentifier"] == cape["Identifier"] == "com.github.volcano2306.lian-mouse"
 PY
 test -s "$app/Contents/Resources/Preview.html"
-plutil -lint "$app/Contents/Info.plist" LIAN-MOUSE.cape
+plutil -lint "$app/Contents/Info.plist" LIAN-Cursor.cape
 codesign --verify --deep --strict "$app"
 lipo "$cli" -verify_arch arm64 x86_64
 lipo "$app/Contents/Helpers/engine" -verify_arch arm64 x86_64
@@ -55,11 +60,24 @@ probe() {
   return "$result"
 }
 probe baseline "$work/before.plist"
+# Simulate the preference domain and restore record left by the previous release.
+defaults write com.github.volcano2306.lian-mouse LastAppliedPoints -int 72
+python3 - <<'PY'
+from pathlib import Path
+import plistlib
+state = Path.home() / "Library/Application Support/LIAN-MOUSE/cursor-state.plist"
+state.parent.mkdir(parents=True, exist_ok=True)
+with state.open("xb") as f:
+    plistlib.dump({"version": 1, "size": 72, "owned": {}, "originals": {}}, f)
+PY
+"$cli" --status | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"enabled": False, "size": 72, "recovery": False}'
+"$cli" --apply
+check_state 72
 for points in 40 16 128; do
   "$cli" --apply "$points"
   check_state "$points"
   if [[ $points == 40 && $observable == true ]]; then
-    probe themed "$work/before.plist" "$app/Contents/Resources/LIAN-MOUSE.cape"
+    probe themed "$work/before.plist" "$app/Contents/Resources/LIAN-Cursor.cape"
   fi
 done
 "$cli" --restore

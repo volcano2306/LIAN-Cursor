@@ -20,7 +20,7 @@ static int connection;
 
 static void fail(NSString *message) __attribute__((noreturn));
 static void fail(NSString *message) {
-    @throw [NSException exceptionWithName:@"LIAN-MOUSE" reason:message userInfo:nil];
+    @throw [NSException exceptionWithName:@"LIAN-Cursor" reason:message userInfo:nil];
 }
 
 static void connectToDesktop(void) {
@@ -37,7 +37,7 @@ static void connectToDesktop(void) {
         fail(@"此 macOS 版本缺少读取或设置系统光标所需的接口。");
     [NSApplication sharedApplication];
     connection = mainConnection();
-    if (!connection || !NSScreen.screens.count) fail(@"请在已登录的 Mac 图形桌面中打开 LIAN-MOUSE。");
+    if (!connection || !NSScreen.screens.count) fail(@"请在已登录的 Mac 图形桌面中打开 LIAN-Cursor。");
     // Ask AppKit to initialize common lazily created system cursors.
     (void)NSCursor.arrowCursor.image;
     (void)NSCursor.IBeamCursor.image;
@@ -170,7 +170,7 @@ static NSDictionary *themeAt(NSString *path, double points) {
     if (!path.isAbsolutePath) fail(@"请提供主题文件的绝对路径。");
     NSDictionary *theme = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:path] error:NULL];
     NSDictionary *cursors = theme[@"Cursors"];
-    if (![cursors isKindOfClass:NSDictionary.class] || !cursors[@"com.apple.coregraphics.Arrow"] || cursors.count > 100) fail(@"无法打开 LIAN-MOUSE 光标主题。");
+    if (![cursors isKindOfClass:NSDictionary.class] || !cursors[@"com.apple.coregraphics.Arrow"] || cursors.count > 100) fail(@"无法打开 LIAN-Cursor 光标主题。");
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     for (NSString *key in ordered(cursors)) {
         if (![key hasPrefix:@"com.apple.coregraphics."] && ![key hasPrefix:@"com.apple.cursor."]) fail(@"未知的系统光标标识。");
@@ -234,7 +234,7 @@ static NSDictionary *registerRole(NSString *key, NSDictionary *role, BOOL global
 // this connection before allowing any change to the system beach ball.
 static BOOL canRestoreWait(NSDictionary *role) {
     if (!role || [role[@"FrameCount"] integerValue] > 24 || !removeNamed) return NO;
-    NSString *name = [@"com.volcano2306.lian-mouse.probe." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString *name = [@"com.volcano2306.lian-cursor.probe." stringByAppendingString:NSUUID.UUID.UUIDString];
     @try { registerRole(name,role,NO); return YES; }
     @catch (NSException *error) { return NO; }
     @finally { removeNamed(connection,name.UTF8String,false); }
@@ -348,6 +348,7 @@ int main(int argc, const char *argv[]) {
             if (!(apply && (argc == 3 || argc == 4)) && !(restore && argc == 2) && !(test && argc == 3) && !(status && argc == 2))
                 fail(@"用法：apply 主题文件 [点数] / restore / status / test 主题文件");
             NSURL *library = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+            // Both names share the original restore journal and lock across upgrades.
             NSURL *folder = [library URLByAppendingPathComponent:@"LIAN-MOUSE" isDirectory:YES];
             stateFile = [folder URLByAppendingPathComponent:@"cursor-state.plist"];
             NSInteger points = 40;

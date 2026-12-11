@@ -58,7 +58,7 @@ try {
     [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="LIAN-MOUSE" Width="370" SizeToContent="Height" ResizeMode="NoResize"
+        Title="LIAN-Cursor" Width="370" SizeToContent="Height" ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen" Background="White"
         FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
@@ -135,15 +135,20 @@ try {
     $button.Content=$applyText
     $window.FindName('ThemeStatus').Text=if ($state.Enabled) {'主题已启用'} else {'主题已关闭'}
     $problem = $window.FindName('Problem')
-    $stateRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'LIAN-MOUSE'
-    $browserFolder = Join-Path $stateRoot 'BrowserGrab'
-    $browserIndex = Join-Path $stateRoot 'BrowserGrab.files.json'
     $browserAvailable = $false
-    if ([IO.File]::Exists($browserIndex) -and [IO.File]::Exists((Join-Path $browserFolder 'manifest.json'))) {
-        try {
-            $package = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($browserIndex))
-            $browserAvailable = $package.Format -ceq 'volcano2306.LIAN-MOUSE.BrowserGrab/1'
-        } catch { $browserAvailable = $false }
+    foreach ($folderName in 'LIAN-Cursor','LIAN-MOUSE') {
+        $stateRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $folderName
+        $browserFolder = Join-Path $stateRoot 'BrowserGrab'
+        $browserIndex = Join-Path $stateRoot 'BrowserGrab.files.json'
+        if ([IO.File]::Exists($browserIndex) -and [IO.File]::Exists((Join-Path $browserFolder 'manifest.json'))) {
+            try {
+                $package = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($browserIndex))
+                if ($package.Format -cin @('volcano2306.LIAN-Cursor.BrowserGrab/1','volcano2306.LIAN-MOUSE.BrowserGrab/1')) {
+                    $browserAvailable=$true
+                    break
+                }
+            } catch {}
+        }
     }
     if ($browserAvailable) {
         $window.FindName('BrowserTools').Visibility = 'Visible'
@@ -181,7 +186,7 @@ try {
         try {
             $result = Read-CursorResult $script:pendingCommand
             if ($script:pendingCommand.Action -eq 'Restore') {
-                if ($result.Enabled) {throw 'Windows 仍在使用 LIAN-MOUSE。'}
+                if ($result.Enabled) {throw 'Windows 仍在使用 LIAN-Cursor。'}
             } elseif (-not $result.Enabled -or $result.Size -ne $sizes[[int]$slider.Value] -or
                      $result.DefaultSize -ne $defaults[[int]$slider.Value]) {
                 throw 'Windows 返回的光标尺寸与所选项不一致。'
@@ -225,6 +230,6 @@ try {
     [void]$window.ShowDialog()
 } catch {
     if ($CheckOnly) { [Console]::Error.WriteLine($_.Exception.Message) }
-    else { [void][Windows.MessageBox]::Show($_.Exception.Message,'LIAN-MOUSE','OK','Error') }
+    else { [void][Windows.MessageBox]::Show($_.Exception.Message,'LIAN-Cursor','OK','Error') }
     exit 1
 }

@@ -50,7 +50,7 @@ function Read-Scheme {
     $fields = [ordered]@{
         'Control Panel\Cursors' = @('', 'Scheme Source', 'CursorBaseSize', 'Arrow','Help','AppStarting','Wait','Crosshair','IBeam','NWPen','No','SizeNS','SizeWE','SizeNWSE','SizeNESW','SizeAll','UpArrow','Hand','Pin','Person')
         'Software\Microsoft\Accessibility' = @('CursorSize','CursorType','CursorColor')
-        'Software\Microsoft\Windows\CurrentVersion\Run' = @('LIAN-MOUSE-ThemeSize')
+        'Software\Microsoft\Windows\CurrentVersion\Run' = @('LIAN-Cursor-ThemeSize')
     }
     $entries = [ordered]@{}
     foreach ($path in $fields.Keys) {
@@ -154,12 +154,12 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 
 $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
-$shortcut = Join-Path $desktop 'LIAN-MOUSE.lnk'
-$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE'
-$installRoot = Join-Path $work '自选目录 (offline)\LIAN-MOUSE'
+$shortcut = Join-Path $desktop 'LIAN-Cursor.lnk'
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-Cursor'
+$installRoot = Join-Path $work '自选目录 (offline)\LIAN-Cursor'
 $local = [Environment]::GetFolderPath('LocalApplicationData')
-$browserFolder = Join-Path $local 'LIAN-MOUSE\BrowserGrab'
-$browserIndex = Join-Path $local 'LIAN-MOUSE\BrowserGrab.files.json'
+$browserFolder = Join-Path $local 'LIAN-Cursor\BrowserGrab'
+$browserIndex = Join-Path $local 'LIAN-Cursor\BrowserGrab.files.json'
 $restorePoint = Join-Path $local 'LianKeepsakeCursor\original.clixml'
 if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $restorePoint) -or (Test-Path -LiteralPath $browserFolder) -or (Test-Path -LiteralPath $browserIndex)) {
     throw 'Expected a clean runner profile.'
@@ -244,7 +244,7 @@ function Run-Install {
     if ([IO.Path]::GetFullPath($arp.InstallLocation).TrimEnd('\') -ne [IO.Path]::GetFullPath($installRoot).TrimEnd('\')) { throw 'The selected installation directory was ignored.' }
     if (!(Test-Path -LiteralPath $shortcut)) { throw 'The desktop shortcut is missing.' }
     $extras = @(Get-ChildItem -LiteralPath $desktop -File -Filter '*.lnk' | Where-Object Name -notin $beforeShortcuts)
-    if ($extras.Count -ne 1 -or $extras[0].Name -ne 'LIAN-MOUSE.lnk') { throw 'Expected exactly one new desktop shortcut.' }
+    if ($extras.Count -ne 1 -or $extras[0].Name -ne 'LIAN-Cursor.lnk') { throw 'Expected exactly one new desktop shortcut.' }
     $runtime = Compare-Payload $installRoot
     Compare-BrowserPayload $browserFolder
     # Explorer's ShellLink object preserves Unicode paths across code pages.

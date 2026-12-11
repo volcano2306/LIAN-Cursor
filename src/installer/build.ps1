@@ -3,7 +3,7 @@
 param(
     [string]$PayloadDir,
     [string]$OutputDir,
-    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.3',
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.4',
     [string]$Compiler = 'makensis.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -74,7 +74,7 @@ try {
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $id = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes(($ledger -join '|')))).Replace('-','').Substring(0,12) }
     finally { $hash.Dispose() }
-    $artifact = Join-Path $output 'LIAN-MOUSE-Setup.exe'
+    $artifact = Join-Path $output 'LIAN-Cursor-Setup.exe'
     $argsList = @('/INPUTCHARSET','UTF8','/V2','/WX',('/DPAYLOAD='+$payload),('/DBROWSER='+$browser),('/DPRODUCTICON='+(Join-Path $PSScriptRoot 'app.ico')),('/DLICENSE_FILE='+$licenseFile),('/DARTIFACT='+$artifact),('/DPAYLOAD_INCLUDE='+$inc),('/DRELEASE='+$Version),('/DBUILDID=v'+$Version+'-'+$id),(Join-Path $PSScriptRoot 'setup.nsi'))
     & $compilerPath @argsList
     if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $artifact -PathType Leaf)) { throw "NSIS failed (exit $LASTEXITCODE)." }

@@ -64,7 +64,7 @@ PAGE = '''<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>LIAN-MOUSE · 光标预览</title>
+<title>LIAN-Cursor · 光标预览</title>
 <style>
 :root{color-scheme:light dark;--page:#f5f4f1;--paper:#fffefa;--ink:#292927;--muted:#64625d;--line:#dedcd5;--tile:#f8f7f4;--accent:#353532}
 @media(prefers-color-scheme:dark){:root{--page:#1d1d1c;--paper:#262624;--ink:#f5f4ef;--muted:#b7b6b0;--line:#46453f;--tile:#2f2f2c;--accent:#e7e6de}}
@@ -87,7 +87,7 @@ figcaption{font-size:13px;white-space:nowrap}.sprite{display:block;position:rela
 @media(max-width:320px){.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* CURSORS */
 </style></head><body><main>
-<header><span class="brand">LIAN-MOUSE</span><h1>光标预览</h1></header>
+<header><span class="brand">LIAN-Cursor</span><h1>光标预览</h1></header>
 <section class="gallery" aria-label="光标图案"><!-- ROLES --></section>
 <p class="note">部分 macOS 场景会使用系统自带的等待指针。这里可以查看「后台运行」和「等待」的完整动效。</p>
 <button type="button" class="grab-test" aria-label="试用抓手，按住鼠标、空格或回车抓取，松开还原" aria-pressed="false">
