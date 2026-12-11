@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 
 POINTS = 40
-SOURCE = Path(__file__).resolve().parents[1] / "app" / "Color" / "CursorSizes.zip"
+SOURCE = Path(__file__).resolve().parents[1] / "app" / "CursorSizes.zip"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 CG = "com.apple.coregraphics."
 CURSOR = "com.apple.cursor."

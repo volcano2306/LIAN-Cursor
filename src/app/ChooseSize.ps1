@@ -6,15 +6,14 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName PresentationFramework
 
-function Start-CursorCommand([ValidateSet('GetState','Install','Restore')][string]$Action,[int]$Size,
-                            [ValidateSet('Inverted','Color')][string]$Mode) {
+function Start-CursorCommand([ValidateSet('GetState','Install','Restore')][string]$Action,[int]$Size) {
     $backend = Join-Path $PSScriptRoot 'CursorTheme.ps1'
     if (-not [IO.File]::Exists($backend)) { throw '找不到同目录的 CursorTheme.ps1。' }
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $start.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' +
         $backend + '" -Action ' + $Action + ' -Json'
-    if ($Action -eq 'Install') { $start.Arguments += ' -Size ' + $Size + ' -Mode ' + $Mode }
+    if ($Action -eq 'Install') { $start.Arguments += ' -Size ' + $Size }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardError = $true
@@ -42,7 +41,7 @@ function Read-CursorResult($request) {
         }
         $result = ConvertFrom-Json -InputObject $output
         if ($result.Enabled -isnot [bool] -or $result.Size -le 0 -or -not $result.AvailableSizes -or
-            $result.DefaultSizes.Count -ne $result.AvailableSizes.Count -or $result.Mode -notin 'Color','Inverted') {
+            $result.DefaultSizes.Count -ne $result.AvailableSizes.Count) {
             throw '管理脚本返回的光标状态不完整。'
         }
         return $result
@@ -72,11 +71,6 @@ try {
   </Window.Resources>
   <StackPanel Margin="24,21,24,20">
     <TextBlock x:Name="ThemeStatus" Margin="0,0,0,16" FontWeight="SemiBold"/>
-    <TextBlock Text="光标样式"/>
-    <ComboBox x:Name="StyleChoice" Margin="0,6,0,16" Padding="8,5" AutomationProperties.Name="光标样式">
-      <ComboBoxItem Tag="Color" Content="彩色兼容 · 黑色箭头配白边"/>
-      <ComboBoxItem Tag="Inverted" Content="反色箭头 · 随背景变色"/>
-    </ComboBox>
     <DockPanel>
       <TextBlock DockPanel.Dock="Right" x:Name="SizeText" FontWeight="SemiBold"/>
       <TextBlock Text="光标大小"/>
@@ -127,8 +121,6 @@ try {
         } finally {$stream.Dispose()}
     }
     $slider = $window.FindName('SizeSlider')
-    $styleChoice = $window.FindName('StyleChoice')
-    $styleChoice.SelectedIndex = if (!$state.PreferredSize -or $state.Mode -eq 'Color') { 0 } else { 1 }
     $caption = $window.FindName('SizeText')
     $button = $window.FindName('ApplyButton')
     $restore = $window.FindName('RestoreButton')
@@ -149,7 +141,7 @@ try {
         [void]$slider.ApplyTemplate()
         $track = $slider.Template.FindName('PART_Track',$slider)
         if (-not $track -or -not $track.Thumb) { throw '光标尺寸滑块模板无效。' }
-        [pscustomobject]@{ Title=$window.Title; AvailableSizes=$sizes; Selected=[int]$nearest; DefaultSelected=$defaults[[int]$slider.Value]; Mode=$styleChoice.SelectedItem.Tag
+        [pscustomobject]@{ Title=$window.Title; AvailableSizes=$sizes; Selected=[int]$nearest; DefaultSelected=$defaults[[int]$slider.Value]
             ThumbWidth=$track.Thumb.Width; ThumbHeight=$track.Thumb.Height; Enabled=$state.Enabled; RestoreAvailable=$restore.IsEnabled } | ConvertTo-Json -Compress
         return
     }
@@ -165,8 +157,8 @@ try {
             if ($script:pendingCommand.Action -eq 'Restore') {
                 if ($result.Enabled) {throw 'Windows 仍在使用 LIAN-MOUSE。'}
             } elseif (-not $result.Enabled -or $result.Size -ne $sizes[[int]$slider.Value] -or
-                     $result.DefaultSize -ne $defaults[[int]$slider.Value] -or $result.Mode -ne $styleChoice.SelectedItem.Tag) {
-                throw 'Windows 返回的光标样式或尺寸与所选项不一致。'
+                     $result.DefaultSize -ne $defaults[[int]$slider.Value]) {
+                throw 'Windows 返回的光标尺寸与所选项不一致。'
             }
             $script:pendingCommand = $null
             $window.Close()
@@ -177,7 +169,7 @@ try {
             $button.Content = $applyText
             $restore.Content = '恢复原光标'
             $restore.IsEnabled=$state.Enabled
-            $button.IsEnabled = $slider.IsEnabled = $styleChoice.IsEnabled = $true
+            $button.IsEnabled = $slider.IsEnabled = $true
         }
     })
     $submit = {
@@ -188,10 +180,10 @@ try {
                 $script:pendingCommand = Start-CursorCommand Restore
                 $restore.Content = '恢复中…'
             } else {
-                $script:pendingCommand = Start-CursorCommand Install $sizes[[int]$slider.Value] $styleChoice.SelectedItem.Tag
+                $script:pendingCommand = Start-CursorCommand Install $sizes[[int]$slider.Value]
                 $button.Content = '应用中…'
             }
-            $button.IsEnabled = $restore.IsEnabled = $slider.IsEnabled = $styleChoice.IsEnabled = $false
+            $button.IsEnabled = $restore.IsEnabled = $slider.IsEnabled = $false
             $problem.Visibility = 'Collapsed'
             $timer.Start()
         } catch { $problem.Text=$_.Exception.Message; $problem.Visibility='Visible' }

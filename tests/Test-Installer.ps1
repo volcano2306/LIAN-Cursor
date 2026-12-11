@@ -23,7 +23,7 @@ function Report([string]$message) {
 
 function Compare-Payload([string]$root) {
     $runtime = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'CursorTheme.ps1' | Where-Object {
-        [IO.File]::Exists((Join-Path $_.DirectoryName 'Color\CursorSizes.zip'))
+        [IO.File]::Exists((Join-Path $_.DirectoryName 'CursorSizes.zip'))
     })
     if ($runtime.Count -ne 1) { throw "Expected one runtime directory under $root. Found $($runtime.Count)." }
     $actual = $runtime[0].DirectoryName
@@ -36,7 +36,7 @@ function Compare-Payload([string]$root) {
         }
         $count++
     }
-    if ($count -lt 45) { throw 'Both cursor packs and their controller scripts are required.' }
+    if ($count -lt 26 -or [IO.Directory]::Exists((Join-Path $actual 'Color'))) { throw 'Expected one fixed-colour cursor pack and its controller.' }
     $sourceLicense = Join-Path $PSScriptRoot '..\LICENSE'
     $installedLicense = Join-Path $actual 'LICENSE.txt'
     if (![IO.File]::Exists($installedLicense) -or (Get-FileHash -LiteralPath $sourceLicense).Hash -ne (Get-FileHash -LiteralPath $installedLicense).Hash) {
@@ -96,7 +96,7 @@ if ($Mode -eq 'Archive') {
     & $sevenZip x -y -bso0 -bsp0 "-o$out" -- $Installer
     if ($LASTEXITCODE -ne 0) { throw '7-Zip could not extract the self-contained installer.' }
     $null = Compare-Payload $out
-    Report 'The submitted EXE was extracted offline. Both cursor packs and all runtime files match the release sources byte for byte.'
+    Report 'The submitted EXE was extracted offline. The fixed-colour cursor pack and all runtime files match the release sources byte for byte.'
     return
 }
 
@@ -172,6 +172,11 @@ if ($limitation) {
     $priorRuntime = Join-Path $previous 'app\disabled-fixture'
     [void][IO.Directory]::CreateDirectory($priorRuntime)
     [IO.File]::WriteAllText((Join-Path $priorRuntime '.lian-mouse.ini'), "[Package]`r`nOwner=volcano2306.LIAN-MOUSE.7942e792`r`n")
+    [void][IO.Directory]::CreateDirectory((Join-Path $priorRuntime 'Color\Cursors'))
+    $oldCursor=Join-Path $priorRuntime 'Color\Cursors\Arrow.cur'
+    $oldUserFile=Join-Path $priorRuntime 'Color\user-note.txt'
+    [IO.File]::WriteAllBytes($oldCursor,[byte[]]@(1))
+    [IO.File]::WriteAllText($oldUserFile,'user file')
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE')
     try {
         $key.SetValue('InstallLocation',$previous)
@@ -187,6 +192,7 @@ function Run-Install {
     Invoke-Native $Installer "/S /D=$installRoot"
     if (!(Test-Path -LiteralPath $uninstallKey)) { throw 'Windows does not list the installed application.' }
     $arp = Get-ItemProperty -LiteralPath $uninstallKey
+    if ($arp.DisplayVersion -ne ([Diagnostics.FileVersionInfo]::GetVersionInfo($Installer).ProductVersion)) {throw 'Registered version differs from the installer.'}
     if ([IO.Path]::GetFullPath($arp.InstallLocation).TrimEnd('\') -ne [IO.Path]::GetFullPath($installRoot).TrimEnd('\')) { throw 'The selected installation directory was ignored.' }
     if (!(Test-Path -LiteralPath $shortcut)) { throw 'The desktop shortcut is missing.' }
     $extras = @(Get-ChildItem -LiteralPath $desktop -File -Filter '*.lnk' | Where-Object Name -notin $beforeShortcuts)
@@ -218,16 +224,18 @@ function Run-Install {
 }
 
 $runtime = Run-Install
+if ($limitation -and (([IO.File]::Exists($oldCursor)) -or ![IO.File]::Exists($oldUserFile))) {throw 'Legacy colour-pack cleanup changed unrelated files or left its old asset behind.'}
 $fresh = Invoke-Theme $runtime 'GetState'
 if (!$limitation) {
     if (!$fresh.Enabled -or $fresh.Mode -ne 'Color' -or $fresh.Size -ne 80 -or $fresh.AvailableSizes.Count -ne 18) { throw 'The first installation did not activate the expected cursor scheme.' }
     $chooser = & $powershell -NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -File (Join-Path $runtime 'ChooseSize.ps1') -CheckOnly
     if ($LASTEXITCODE -ne 0 -or (($chooser -join [Environment]::NewLine | ConvertFrom-Json).Selected -ne 80)) { throw 'The installed control panel failed its window/slider check.' }
     $saved = (Get-FileHash -LiteralPath $restorePoint).Hash
-    $null = Invoke-Theme $runtime 'SetSize' 64 'Inverted'
+    $legacy = Invoke-Theme $runtime 'SetSize' 64 'Inverted'
+    if ($legacy.Mode -ne 'Color' -or $legacy.Size -ne 64) {throw 'The former style argument must select fixed colour at the requested size.'}
     $runtime = Run-Install
     $upgrade = Invoke-Theme $runtime 'GetState'
-    if (!$upgrade.Enabled -or $upgrade.Mode -ne 'Inverted' -or $upgrade.Size -ne 64 -or (Get-FileHash -LiteralPath $restorePoint).Hash -ne $saved) { throw 'Reinstallation changed an active user selection or restore point.' }
+    if (!$upgrade.Enabled -or $upgrade.Mode -ne 'Color' -or $upgrade.Size -ne 64 -or (Get-FileHash -LiteralPath $restorePoint).Hash -ne $saved) { throw 'Reinstallation changed the active size, fixed-colour pack or restore point.' }
     $null = Invoke-Theme $runtime 'Restore'
     if ((Read-Scheme) -ne $initial) { throw 'Disabling the theme did not restore the original cursor settings.' }
 } elseif ($fresh.Enabled -or (Read-Scheme) -ne $initial) {

@@ -200,6 +200,8 @@ Section "LIAN-MOUSE" Main
   IfErrors noaccess
   WriteINIStr "$ActualDir\.lian-mouse.ini" "Package" "IncludesLicense" "1"
   IfErrors noaccess
+  WriteINIStr "$ActualDir\.lian-mouse.ini" "Package" "CursorPacks" "1"
+  IfErrors noaccess
   !insertmacro ExtractPayload "$ActualDir"
   ClearErrors
   SetOutPath "$ActualDir"
@@ -211,25 +213,30 @@ Section "LIAN-MOUSE" Main
   StrCpy $MovedUninstaller 1
   !insertmacro CopyChecked "$PLUGINSDIR\new-link.lnk" "$DESKTOP\LIAN-MOUSE.lnk" noaccess
   StrCpy $MovedLink 1
+  ; Keep the old runtime until registration and the controller's reversible
+  ; activation both succeed. A registry failure must precede any theme switch.
+  ClearErrors
+  !insertmacro Register "$INSTDIR" "$ActualDir" "${RELEASE}"
+  IfErrors registrationFailed
   StrCpy $2 ""
   ${If} $Valid == "1"
-    StrCpy $2 " -UpdateExisting"
+    StrCpy $2 ' -UpdateExisting -PreviousRuntime "$OldRuntime"'
   ${EndIf}
   nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$ActualDir\CursorTheme.ps1" -Action Setup$2'
   Pop $0
   Pop $1
   DetailPrint "$1"
-  StrCmp $0 0 registerProduct
-  Goto activationFailed
-  registerProduct:
-    ClearErrors
-    !insertmacro Register "$INSTDIR" "$ActualDir" "${RELEASE}"
-    IfErrors registrationFailed
+  StrCmp $0 0 completed registrationFailed
+  completed:
     StrCpy $Staged 0
     StrCpy $MovedLink 0
     StrCpy $MovedUninstaller 0
     SetOutPath "$TEMP"
     ${If} $Valid == "1"
+      ReadINIStr $0 "$OldRuntime\.lian-mouse.ini" "Package" "CursorPacks"
+      ${If} $0 == ""
+        !insertmacro RemoveDualPack "$OldRuntime"
+      ${EndIf}
       !insertmacro RemovePayload "$OldRuntime"
       ${If} $OldRoot != $INSTDIR
         Delete "$OldRoot\Uninstall.exe"
@@ -242,14 +249,9 @@ Section "LIAN-MOUSE" Main
   registrationFailed:
     ${If} $Valid == "1"
       !insertmacro Register "$OldRoot" "$OldRuntime" "$OldVersion"
-      nsExec::Exec '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$OldRuntime\CursorTheme.ps1" -Action Setup -UpdateExisting'
-      Pop $0
     ${Else}
-      nsExec::Exec '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$ActualDir\CursorTheme.ps1" -Action Restore -RemoveScheme'
-      Pop $0
       DeleteRegKey HKCU "${KEY}"
     ${EndIf}
-  activationFailed:
     MessageBox MB_OK|MB_ICONSTOP "$(InstallError)" /SD IDOK
     SetErrorLevel 2
     Abort

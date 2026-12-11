@@ -6,6 +6,7 @@ param(
     [ValidateSet('Inverted','Color')][string]$Mode,
     [switch]$Json,
     [switch]$UpdateExisting,
+    [string]$PreviousRuntime,
     [switch]$RemoveScheme
 )
 
@@ -211,12 +212,11 @@ function Confirm-LiveRoles($paths,[int]$pixels) {
     }
 }
 
-function Get-ThemePaths([int]$pixels,[string]$renderMode) {
+function Get-ThemePaths([int]$pixels) {
     $enabled = 1
     $useStill = [LianMouse.ControlNative]::Query(0x1042, 0, [ref]$enabled, 0) -and $enabled -eq 0
-    $assetRoot = if ($renderMode -eq 'Color') { Join-Path $PSScriptRoot 'Color' } else { $PSScriptRoot }
-    $sourceDir = Join-Path $assetRoot 'Cursors'
-    $archive = Join-Path $assetRoot 'CursorSizes.zip'
+    $sourceDir = Join-Path $PSScriptRoot 'Cursors'
+    $archive = Join-Path $PSScriptRoot 'CursorSizes.zip'
     $systemFiles = [ordered]@{}
     foreach ($role in $roles) {
         if ($role -eq $penRole) { continue }
@@ -232,7 +232,8 @@ function Get-ThemePaths([int]$pixels,[string]$renderMode) {
 
     # 以内容区分版本，重复安装同一套指针会复用已校验的文件。
     $ledger = "single-v1|$pixels|" + (($items | ForEach-Object { $_.Name + '=' + $_.Hash }) -join '|')
-    if ($renderMode -eq 'Color') { $ledger += '|mode=color' }
+    # Preserve cache identity for installations already using the colour pack.
+    $ledger += '|mode=color'
     if (-not (Test-LianEmbeddedSize $pixels)) {
         if (-not [IO.File]::Exists($archive)) { throw '缺少 CursorSizes.zip，请完整解压程序包。' }
         $ledger += '|intermediate=' + (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
@@ -261,10 +262,8 @@ function Get-ThemePaths([int]$pixels,[string]$renderMode) {
         $changed = $true
     }
     if ($changed) { $hashes | Export-Clixml -LiteralPath $hashFile -Force }
-    if ($renderMode -eq 'Color') {
-        $marker = Join-Path $dest 'color-mode'
-        if (-not [IO.File]::Exists($marker)) { [IO.File]::WriteAllBytes($marker,[byte[]]@()) }
-    }
+    $marker = Join-Path $dest 'color-mode'
+    if (-not [IO.File]::Exists($marker)) { [IO.File]::WriteAllBytes($marker,[byte[]]@()) }
     $paths = @{}
     foreach ($role in $systemFiles.Keys) {
         $selected = $systemFiles[$role]
@@ -356,7 +355,7 @@ function Get-ControllerState {
         $roleWidth=[LianMouse.ControlNative]::DisplaySharedWidth(32512)
         [pscustomobject]@{
             Enabled = $enabled
-            Mode = Get-ThemeMode $key $enabled
+            Mode = 'Color'
             PreferredSize = $preferredSize
             Size = if ($themeSize) {$themeSize} else {$live}
             SystemBaseSize = $live
@@ -479,13 +478,13 @@ function Get-PreferredArrow($key,[bool]$active) {
     } finally {if ($schemes) {$schemes.Dispose()}}
 }
 
-function Get-ThemeMode($key,[bool]$active) {
-    $relative = Get-ManagedRelative (Get-PreferredArrow $key $active)
+function Test-ColorCache([string]$arrow) {
+    $relative = Get-ManagedRelative $arrow
     if ($relative -match '^([0-9A-F]{24})\\Arrow\.cur$') {
         $marker = Join-Path (Join-Path $dataDir $Matches[1]) 'color-mode'
-        if ([IO.File]::Exists($marker)) { return 'Color' }
+        return [IO.File]::Exists($marker)
     }
-    return 'Inverted'
+    return $false
 }
 
 function Test-ActiveTheme($key) {
@@ -547,6 +546,7 @@ function Set-LoginRefresh($key,$before,[bool]$enable) {
     $command=$prefix+$PSCommandPath+$suffix
     $installed=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE')
     try {$prior=if ($installed) {$installed.GetValue('InstalledRuntime')}} finally {if ($installed) {$installed.Dispose()}}
+    if ($settingUpApp -and $PreviousRuntime) {$prior=$PreviousRuntime}
     # Windows limits a Run command line to 260 characters. An installer-managed
     # location can be resolved on login even when the chosen directory is long.
     $viaRegistration='"'+$exe+'" -NoP -NonI -W Hidden -EP RemoteSigned -C "& (Join-Path (gp HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE).InstalledRuntime CursorTheme.ps1) -Action Refresh"'
@@ -586,7 +586,7 @@ $accessKey = $null
 $startupKey = $null
 $startupBefore = $null
 try {
-    if (($UpdateExisting -and $Action -ne 'Setup') -or ($RemoveScheme -and $Action -ne 'Restore')) {throw '此参数不适用于所选操作。'}
+    if ((($UpdateExisting -or $PreviousRuntime) -and $Action -ne 'Setup') -or ($RemoveScheme -and $Action -ne 'Restore')) {throw '此参数不适用于所选操作。'}
     if ($Action -eq 'GetState') { Write-Result; return }
     if (($sizeSpecified -and ($Size -notin $sizes -or $Action -in 'Restore','Refresh')) -or ($Action -eq 'SetSize' -and -not $sizeSpecified)) {
         throw ('可选指针尺寸为 ' + ($sizes -join '、') + ' 像素。')
@@ -620,27 +620,49 @@ try {
     $currentPen = $before.Active[2 + $penIndex]
     $pen = Get-PenForUpgrade $currentPen $saved
     $isActive = Test-ActiveTheme $cursorKey
-    $previousThemeSize=if ($isActive) {Get-AssetSize $before.Active[2].Data} else {0}
+    $preferredArrow=Get-PreferredArrow $cursorKey $isActive
+    $preferredSize=Get-AssetSize $preferredArrow
+    $previousThemeSize=if ($isActive) {$preferredSize} else {0}
     if ($Action -eq 'Setup') {
         # An upgrade must respect a replacement theme and the user's own recovery point.
         if (!$isActive -and ($UpdateExisting -or $null -ne $saved)) {
             $startupKey=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($startupPath)
-            Set-LoginRefresh $startupKey (Read-Entry $startupKey $startupName) $false
+            $startupBefore=Read-Entry $startupKey $startupName
+            try {
+                if ($preferredSize -and !(Test-ColorCache $preferredArrow)) {
+                    . (Join-Path $PSScriptRoot 'SizeResources.ps1')
+                    $fixed=Get-ThemePaths $preferredSize
+                    $fixed[$penRole]=([string]$before.PublicScheme.Data).Split(',')[$penIndex]
+                    $fields=foreach ($role in $roles) {$fixed[$role]}
+                    $schemeKey.SetValue($themeName,($fields -join ','),[Microsoft.Win32.RegistryValueKind]::ExpandString)
+                }
+                Set-LoginRefresh $startupKey $startupBefore $false
+            } catch {
+                Restore-Entry $schemeKey $before.PublicScheme
+                Restore-Entry $startupKey $startupBefore
+                throw
+            }
             Write-Result '已保留当前鼠标指针。'
             return
         }
         if (!$isActive) {
             if (!$sizeSpecified) {$Size=80;$sizeSpecified=$true}
-            if (!$Mode) {$Mode='Color'}
         }
         $Action='Install'
     }
     if ($Action -eq 'Refresh') {
-        if ($previousThemeSize -and $before.Sizing.Live -eq (Get-SystemBaseSize $previousThemeSize)) {
-            Restore-ThemeRoles $before.Active $previousThemeSize
+        if (!$previousThemeSize -or $before.Sizing.Live -ne (Get-SystemBaseSize $previousThemeSize)) {
+            if ($Json) {Write-Result}
+            return
         }
-        if ($Json) {Write-Result}
-        return
+        if (Test-ColorCache $preferredArrow) {
+            Restore-ThemeRoles $before.Active $preferredSize
+            if ($Json) {Write-Result}
+            return
+        }
+        $Action='SetSize'
+        $Size=$preferredSize
+        $sizeSpecified=$true
     }
     $isRegistered = Test-OwnedScheme $before.PublicScheme
     $oldRegistered = Test-OwnedScheme $before.Scheme
@@ -651,17 +673,15 @@ try {
     }
     if ($activating) {
         if (-not $sizeSpecified) {
-            $Size = if ($previousThemeSize) {$previousThemeSize}
+            $Size = if ($preferredSize) {$preferredSize}
                     else {$sizes | Sort-Object { [Math]::Abs($_ - $before.Sizing.Live) } | Select-Object -First 1}
         }
         . (Join-Path $PSScriptRoot 'SizeResources.ps1')
-        if (-not $Mode) { $Mode = Get-ThemeMode $cursorKey $isActive }
-        $paths = Get-ThemePaths $Size $Mode
+        $paths = Get-ThemePaths $Size
     }
-    if ($activating -and ($null -eq $saved -or $saved.Restored -or -not $isActive)) {
+    if ($activating -and ($null -eq $saved -or -not $isActive)) {
         $baseline = Get-Snapshot
         if ($null -ne $saved) {
-            if ($isActive) { $baseline.Active = $saved.Active }
             if ($oldRegistered) { $baseline.Scheme = $saved.Scheme }
             if ($isRegistered -and $null -ne $saved.PublicScheme) { $baseline.PublicScheme = $saved.PublicScheme }
         }

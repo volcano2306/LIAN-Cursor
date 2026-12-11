@@ -5,7 +5,8 @@ on:
     paths:
       - 'LICENSE'
       - 'src/macos/**'
-      - 'src/app/Color/**'
+      - 'src/app/CursorSizes.zip'
+      - 'src/app/Cursors/**'
       - 'src/installer/app.ico'
       - 'tests/Mac-VisibleCursor.m'
       - '.github/workflows/macos.yml'

@@ -3,7 +3,7 @@
 param(
     [string]$PayloadDir,
     [string]$OutputDir,
-    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.1',
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.2',
     [string]$Compiler = 'makensis.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -15,11 +15,9 @@ $output = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.Ge
 $compilerPath = (Get-Command $Compiler -CommandType Application -ErrorAction Stop).Source
 $temp = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('lian-nsis-'+[guid]::NewGuid().ToString('N')))).FullName
 $enc = [Text.UTF8Encoding]::new($true)
-$fileNames = @('ChooseSize.ps1','CursorTheme.ps1','SizeResources.ps1','CursorSizes.zip','Color\CursorSizes.zip','preview.html','grab.css')
+$fileNames = @('ChooseSize.ps1','CursorTheme.ps1','SizeResources.ps1','CursorSizes.zip','preview.html','grab.css')
 $cursorFiles = @('AppStarting.ani','Arrow.cur','Crosshair.cur','Grab.cur','Grabbing.cur','Hand.cur','Help.cur','IBeam.cur','No.cur','Person.cur','Pin.cur','SizeAll.cur','SizeNESW.cur','SizeNS.cur','SizeNWSE.cur','SizeWE.cur','UpArrow.cur','Wait.ani','Still\AppStarting.cur','Still\Wait.cur')
-foreach($dir in 'Cursors','Color\Cursors') {
-    foreach($file in $cursorFiles) { $fileNames += (Join-Path $dir $file) }
-}
+foreach($file in $cursorFiles) { $fileNames += (Join-Path 'Cursors' $file) }
 try {
     $include = [Collections.Generic.List[string]]::new()
     $include.Add('!macro ExtractPayload destination')
@@ -41,6 +39,11 @@ try {
     $include.Add('  SetOutPath "${destination}"')
     $include.Add('  File "/oname=app.ico" "${PRODUCTICON}"')
     $include.Add('  File "/oname=LICENSE.txt" "${LICENSE_FILE}"')
+    $include.Add('!macroend')
+    $include.Add('!macro RemoveDualPack destination')
+    foreach($file in $cursorFiles) { $include.Add('  Delete "${destination}\Color\Cursors\'+$file+'"') }
+    $include.Add('  Delete "${destination}\Color\CursorSizes.zip"')
+    foreach($dir in 'Color\Cursors\Still','Color\Cursors','Color') { $include.Add('  RMDir "${destination}\'+$dir+'"') }
     $include.Add('!macroend')
     $include.Add('!macro RemovePayload destination')
     foreach($file in $fileNames) { $include.Add('  Delete "${destination}\'+$file+'"') }

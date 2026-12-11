@@ -74,11 +74,7 @@ function Write-LianSizedCursor {
         try {
             $entry = $archive.GetEntry("$Size/$file")
             if ($null -eq $entry -or $entry.Length -le 0) { throw "Missing original cursor image: $Size/$file" }
-            $inputStream = $entry.Open()
-            try {
-                $outputStream = [IO.File]::Create($Destination)
-                try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
-            } finally { $inputStream.Dispose() }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$Destination,$true)
         } finally { $archive.Dispose() }
         return
     }
