@@ -4,7 +4,7 @@ param(
     [ValidateSet('GetState','Setup','Install','Restore','SetSize','Refresh')][string]$Action = 'Install',
     [int]$Size,
     [ValidateSet('Inverted','Color')][string]$Mode,
-    [ValidateSet('Proportional','Original')][string]$DisplayMode,
+    [Parameter(DontShow=$true)][ValidateSet('Proportional','Original')][string]$DisplayMode,
     [switch]$Json,
     [switch]$UpdateExisting,
     [string]$PreviousRuntime,
@@ -17,6 +17,9 @@ $previousName = 'LIAN-MOUSE'
 $legacyName = 'LIAN 拾光'
 $roles = @('Arrow', 'Help', 'AppStarting', 'Wait', 'Crosshair', 'IBeam', 'NWPen', 'No',
     'SizeNS', 'SizeWE', 'SizeNWSE', 'SizeNESW', 'SizeAll', 'UpArrow', 'Hand', 'Pin', 'Person')
+$roleIds=@{Arrow=32512;IBeam=32513;Wait=32514;Crosshair=32515;UpArrow=32516;SizeNWSE=32642;
+    SizeNESW=32643;SizeWE=32644;SizeNS=32645;SizeAll=32646;No=32648;Hand=32649;
+    AppStarting=32650;Help=32651;Pin=32671;Person=32672}
 $penRole = 'NWPen'
 $penIndex = [Array]::IndexOf($roles, $penRole)
 $activeNames = @('', 'Scheme Source') + $roles
@@ -25,7 +28,7 @@ $storageFolder = 'LianKeepsakeCursor'
 $profilePrefix = '%LOCALAPPDATA%\' + $storageFolder + '\'
 $dataDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $storageFolder
 $backupPath = Join-Path $dataDir 'original.clixml'
-$displayPreference = Join-Path $dataDir 'original-pixels.flag'
+$oldDisplayFlag = Join-Path $dataDir 'original-pixels.flag'
 $startupPath = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $startupName = $themeName + '-ThemeSize'
 $previousStartup = $previousName + '-ThemeSize'
@@ -149,38 +152,37 @@ function Set-LiveSize([int]$pixels) {
     if ($actual -ne $pixels) { throw "Windows 将 $pixels 像素调整为了 $actual 像素。" }
 }
 
-function Get-DisplayPreference {
-    if ([IO.File]::Exists($displayPreference)) { return 'Original' }
-    return 'Proportional'
-}
-
-function Set-DisplayPreference([string]$selection) {
-    if ($selection -eq (Get-DisplayPreference)) { return }
-    if ($selection -eq 'Original') {
-        [IO.File]::Open($displayPreference,'CreateNew','Write','None').Dispose()
-    } else {
-        [IO.File]::Delete($displayPreference)
+function Remove-OldDisplayFlag {
+    $file=[IO.FileInfo]::new($oldDisplayFlag)
+    if ($file.Exists -and $file.Length -eq 0 -and
+        !($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        # The retired preference has no effect. An unavailable file can be cleaned on the next run.
+        try { $file.Delete() } catch [IO.IOException] {} catch [UnauthorizedAccessException] {}
     }
-}
-
-function Get-SystemBaseSize([int]$themeSize,[string]$selection='Proportional') {
-    if ($selection -eq 'Original') { return 32 }
-    [Math]::Max(1,[int][Math]::Round($themeSize * 64.0 / [LianCursor.ControlNative]::SizingDpi(),[MidpointRounding]::AwayFromZero))
 }
 
 function Get-DefaultDisplaySize([int]$base) {
     [int][Math]::Round($base * [LianCursor.ControlNative]::SizingDpi() / 96.0,[MidpointRounding]::AwayFromZero)
 }
 
-function Confirm-LiveRoles($paths,[int]$pixels,[string]$selection) {
-    $ids=@{Arrow=32512;IBeam=32513;Wait=32514;Crosshair=32515;UpArrow=32516;SizeNWSE=32642;
-        SizeNESW=32643;SizeWE=32644;SizeNS=32645;SizeAll=32646;No=32648;Hand=32649;
-        AppStarting=32650;Help=32651;Pin=32671;Person=32672}
+function Confirm-LiveRoles($paths,[int]$pixels) {
     $base=0
-    if (-not [LianCursor.ControlNative]::Query(0x2028,0,[ref]$base,0) -or $base -le 0) {
-        throw 'Windows 未返回当前系统光标基准。'
+    if (-not [LianCursor.ControlNative]::Query(0x2028,0,[ref]$base,0) -or $base -ne 32) {
+        throw 'Windows 未能恢复标准指针大小。'
     }
-    if ($selection -eq 'Original' -and $base -ne 32) { throw 'Windows 未能恢复标准指针大小。' }
+    foreach ($role in $roleIds.Keys) {
+        if (!$paths.ContainsKey($role)) {continue}
+        $id=$roleIds[$role]
+        $file=[Environment]::ExpandEnvironmentVariables($paths[$role])
+        [LianCursor.ControlNative]::SetThemedRole($id,$file,$pixels,1)
+        $actual=[LianCursor.ControlNative]::DisplaySharedWidth($id)
+        if ($actual -ne $pixels) { throw "Windows 为 $role 返回了 $actual 像素，原图为 $pixels 像素。" }
+    }
+}
+
+# A failed upgrade must restore the old live animated cursor scales as well as the registry.
+function Restore-PreviousThemeRoles($paths,[int]$pixels,[int]$base) {
+    if ($base -eq 32) { Confirm-LiveRoles $paths $pixels; return }
     $dpi=[LianCursor.ControlNative]::SizingDpi()
     # Windows additionally magnifies system cursors by base/32 at composition time.
     $oneToOneDpi=$dpi*$base/32.0
@@ -198,16 +200,10 @@ function Confirm-LiveRoles($paths,[int]$pixels,[string]$selection) {
             $nativeWidth=$explicitWidth
         }
     }
-    foreach($role in $ids.Keys) {
-        if (-not $paths.ContainsKey($role)) {continue}
-        $id=$ids[$role]
+    foreach($role in $roleIds.Keys) {
+        if (!$paths.ContainsKey($role)) {continue}
+        $id=$roleIds[$role]
         $file=[Environment]::ExpandEnvironmentVariables($paths[$role])
-        if ($selection -eq 'Original') {
-            [LianCursor.ControlNative]::SetThemedRole($id,$file,$pixels,1)
-            $actual=[LianCursor.ControlNative]::DisplaySharedWidth($id)
-            if ($actual -ne $pixels) { throw "Windows 为 $role 返回了 $actual 像素，原图为 $pixels 像素。" }
-            continue
-        }
         $sourcePixels=$nativeWidth
         $creationDpi=$nativeDpi
         $matched=$false
@@ -351,9 +347,9 @@ function Get-AssetSize([string]$path) {
 }
 
 # Reapply only the role files owned by this cache. Keep any manually replaced role.
-function Restore-ThemeRoles($entries,[int]$pixels,[string]$selection) {
-    $relative=Get-ManagedRelative $entries[2].Data
-    if ($pixels -le 0 -or $relative -notmatch '^([0-9a-f]{24})\\Arrow\.cur$') {return}
+function Get-OwnedRolePaths($entries,[string]$arrow) {
+    $relative=Get-ManagedRelative $arrow
+    if ($relative -notmatch '^([0-9a-f]{24})\\Arrow\.cur$') {return @{}}
     $dir=$Matches[1]+'\'
     $paths=@{}
     foreach($item in $entries){
@@ -364,7 +360,7 @@ function Restore-ThemeRoles($entries,[int]$pixels,[string]$selection) {
             $paths[$role]=$item.Data
         }
     }
-    Confirm-LiveRoles $paths $pixels $selection
+    return $paths
 }
 
 function Get-ControllerState {
@@ -376,19 +372,17 @@ function Get-ControllerState {
             $live = Get-ConfiguredSize (Read-Entry $key 'CursorBaseSize')
         }
         $enabled = Test-ActiveTheme $key
-        $preferredSize=Get-AssetSize (Get-PreferredArrow $key $enabled)
+        $preferredArrow=Get-PreferredArrow $key $enabled
+        $preferredSize=Get-AssetSize $preferredArrow
         $themeSize=if ($enabled) {$preferredSize} else {0}
-        $selection=Get-DisplayPreference
-        $managedSize=$themeSize -gt 0 -and $live -eq (Get-SystemBaseSize $themeSize $selection)
+        $managedSize=$themeSize -gt 0 -and (Get-ManagedRelative (Read-Entry $key 'Arrow').Data) -eq (Get-ManagedRelative $preferredArrow)
         $standard=Get-DefaultDisplaySize 32
-        $proportional=@(foreach ($n in $sizes) {Get-DefaultDisplaySize (Get-SystemBaseSize $n)})
         $roleWidth=[LianCursor.ControlNative]::DisplaySharedWidth(32512)
         [pscustomobject]@{
             Enabled = $enabled
             Mode = 'Color'
-            DisplayMode = $selection
+            DisplayMode = 'Original'
             StandardDefaultSize = $standard
-            ProportionalDefaultSizes = $proportional
             PreferredSize = $preferredSize
             Size = if ($themeSize) {$themeSize} else {$live}
             SystemBaseSize = $live
@@ -397,7 +391,7 @@ function Get-ControllerState {
             EffectiveSizeIsEstimate = $managedSize
             SharedWidthAtDisplayDpi = $roleWidth
             AvailableSizes = $sizes
-            DefaultSizes = if ($selection -eq 'Original') { @($standard) * $sizes.Count } else { $proportional }
+            DefaultSizes = @($standard) * $sizes.Count
         }
     } finally { if ($key) { $key.Dispose() } }
 }
@@ -504,11 +498,15 @@ function Test-OwnedScheme($entry) {
 }
 
 function Get-PreferredArrow($key,[bool]$active) {
-    if ($active) {return (Read-Entry $key 'Arrow').Data}
+    if ($active) {
+        $fields = @(foreach ($role in $roles) { [string](Read-Entry $key $role).Data })
+        if (Test-OwnedFields $fields) { return $fields[0] }
+    }
     if ($null -eq $key) {return}
     $schemes=$key.OpenSubKey('Schemes')
     try {
-        foreach ($name in $themeName,$previousName,$legacyName) {
+        $names=if ($active) {@((Read-Entry $key '').Data)} else {@($themeName,$previousName,$legacyName)}
+        foreach ($name in $names) {
             $entry=Read-Entry $schemes $name
             if (Test-OwnedScheme $entry) {return ([string]$entry.Data).Split(',')[0]}
         }
@@ -529,12 +527,16 @@ function Test-ActiveTheme($key) {
     if ($name -notin $themeName,$previousName,$legacyName) { return $false }
     $fields = @(foreach ($role in $roles) { [string](Read-Entry $key $role).Data })
     if (Test-OwnedFields $fields) { return $true }
-    # 用户可以单独调整某个活动角色。仍由本程序持有的命名方案及其箭头可以识别此情形。
+    # A user can replace individual active roles, including Arrow, while keeping the named scheme.
     $schemes=$key.OpenSubKey('Schemes')
     try {
         $entry=Read-Entry $schemes $name
         if (-not (Test-OwnedScheme $entry)) { return $false }
-        return (Get-ManagedRelative $fields[0]) -eq (Get-ManagedRelative (([string]$entry.Data).Split(',')[0]))
+        $registered=([string]$entry.Data).Split(',')
+        for ($i=0;$i -lt $roles.Count;$i++) {
+            if ($i -ne $penIndex -and (Get-ManagedRelative $fields[$i]) -eq (Get-ManagedRelative $registered[$i])) {return $true}
+        }
+        return $false
     } finally { if ($schemes) { $schemes.Dispose() } }
 }
 
@@ -655,15 +657,13 @@ try {
     try {
         $lock = [IO.File]::Open((Join-Path $dataDir 'session.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     } catch [IO.IOException] { throw '无法锁定指针配置。如果安装或恢复正在运行，请稍后重试。' }
-    $previousSelection=Get-DisplayPreference
-    $selection=if ($DisplayMode) {$DisplayMode} else {$previousSelection}
     $saved = $null
     if ([IO.File]::Exists($backupPath)) {
         $saved = Import-Clixml -LiteralPath $backupPath
         Assert-Snapshot $saved
     } elseif ($Action -eq 'Restore') {
         if ((Get-ControllerState).Enabled) { throw '找不到启用前的备份，无法恢复原指针。' }
-        if ($RemoveScheme) { Set-DisplayPreference 'Proportional' }
+        Remove-OldDisplayFlag
         Write-Result '没有需要恢复的备份。'
         return
     }
@@ -686,6 +686,7 @@ try {
     $preferredArrow=Get-PreferredArrow $cursorKey $isActive
     $preferredSize=Get-AssetSize $preferredArrow
     $previousThemeSize=if ($isActive) {$preferredSize} else {0}
+    $previousPaths=if ($isActive) {Get-OwnedRolePaths $before.Active $preferredArrow} else {@{}}
     if ($Action -eq 'Setup') {
         # An upgrade must respect a replacement theme and the user's own recovery point.
         if (!$isActive -and ($UpdateExisting -or $null -ne $saved)) {
@@ -715,6 +716,7 @@ try {
                 Restore-Entry $startupKey $previousLogin
                 throw
             }
+            Remove-OldDisplayFlag
             Write-Result '已保留当前鼠标指针。'
             return
         }
@@ -724,16 +726,11 @@ try {
         $Action='Install'
     }
     if ($Action -eq 'Refresh') {
-        if (!$previousThemeSize -or $before.Sizing.Live -ne (Get-SystemBaseSize $previousThemeSize $selection)) {
+        if (!$previousThemeSize) {
             if ($Json) {Write-Result}
             return
         }
-        if (Test-ColorCache $preferredArrow) {
-            try { Restore-ThemeRoles $before.Active $preferredSize $selection }
-            catch { Update-CursorDisplay; throw }
-            if ($Json) {Write-Result}
-            return
-        }
+        # Reread the system animation preference and migrate a previous base size just as Setup does.
         $Action='SetSize'
         $Size=$preferredSize
         $sizeSpecified=$true
@@ -751,7 +748,13 @@ try {
                     else {$sizes | Sort-Object { [Math]::Abs($_ - $before.Sizing.Live) } | Select-Object -First 1}
         }
         . (Join-Path $PSScriptRoot 'SizeResources.ps1')
-        $paths = Get-ThemePaths $Size
+        $schemePaths=Get-ThemePaths $Size
+        $paths=$schemePaths.Clone()
+        if ($isActive) {
+            foreach ($role in $schemePaths.Keys) {
+                if (!$previousPaths.ContainsKey($role)) { $paths.Remove($role) }
+            }
+        }
     }
     if ($activating -and ($null -eq $saved -or -not $isActive)) {
         $baseline = Get-Snapshot
@@ -773,25 +776,23 @@ try {
     $previousLogin=Read-Entry $startupKey $previousStartup
     if ($Action -eq 'Restore' -and $saved.Restored -and -not $isActive -and (!$RemoveScheme -or !$isRegistered)) {
         Set-LoginRefresh $startupKey $startupBefore $false
-        if ($RemoveScheme) { Set-DisplayPreference 'Proportional' }
+        Remove-OldDisplayFlag
         Write-Result '当前已使用其他鼠标指针。'
         return
     }
     try {
         if ($activating) {
             $expand = [Microsoft.Win32.RegistryValueKind]::ExpandString
-            $systemBase=Get-SystemBaseSize $Size $selection
-            Set-LiveSize $systemBase
+            Set-LiveSize 32
             foreach ($role in $paths.Keys) { $cursorKey.SetValue($role, $paths[$role], $expand) }
             Restore-Entry $cursorKey $pen
-            $paths[$penRole] = [string]$pen.Data
-            $fields = foreach ($role in $roles) { $paths[$role] }
+            $schemePaths[$penRole] = [string]$pen.Data
+            $fields = foreach ($role in $roles) { $schemePaths[$role] }
             $schemeKey.SetValue($themeName, ($fields -join ','), $expand)
             $cursorKey.SetValue('', $themeName, [Microsoft.Win32.RegistryValueKind]::String)
             $cursorKey.SetValue('Scheme Source', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
-            $cursorKey.SetValue('CursorBaseSize', $systemBase, [Microsoft.Win32.RegistryValueKind]::DWord)
-            $step = [Math]::Max(1,1 + [int][Math]::Round(($systemBase - 32) / 16.0,[MidpointRounding]::AwayFromZero))
-            $accessKey.SetValue('CursorSize', $step, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $cursorKey.SetValue('CursorBaseSize', 32, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $accessKey.SetValue('CursorSize', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
         } else {
             # 正在使用另一套方案时，保留它的活动指针。如果安装前已有同名方案，则归还其名称。
             if ($isActive) {
@@ -810,29 +811,27 @@ try {
         Restore-PreviousName $before.PublicScheme $saved.PublicScheme $pen
         Restore-PreviousName $before.Scheme $saved.Scheme $pen
         if ($activating -or $isActive) { Update-CursorDisplay }
-        if ($activating) { Confirm-LiveRoles $paths $Size $selection }
+        if ($activating) { Confirm-LiveRoles $paths $Size }
         elseif ($isActive) { Confirm-RestoredArrow $saved }
         Set-LoginRefresh $startupKey $startupBefore $activating
-        if ($activating) { Set-DisplayPreference $selection }
         if ($Action -eq 'Restore') {
-            if ($RemoveScheme) { Set-DisplayPreference 'Proportional' }
             $saved.Restored = $true
             Save-Backup $saved
         }
     } catch {
         $reason = $_.Exception.Message
         try {
-            Set-DisplayPreference $previousSelection
             Restore-Entry $startupKey $startupBefore
             Restore-Entry $startupKey $previousLogin
             Restore-Snapshot $before
             Update-CursorDisplay
-            if ($previousThemeSize) {Restore-ThemeRoles $before.Active $previousThemeSize $previousSelection}
+            if ($previousThemeSize) {Restore-PreviousThemeRoles $previousPaths $previousThemeSize $before.Sizing.Live}
             else {Confirm-RestoredArrow $before}
         }
         catch { throw "操作失败：$reason 回退时也遇到问题。原始备份保存在 $backupPath。" }
         throw "操作失败，已回退：$reason"
     }
+    Remove-OldDisplayFlag
     if ($Action -eq 'Restore') {
         if ($isActive) { Write-Result '已恢复安装前的鼠标指针。' }
         else { Write-Result '已保留当前使用的鼠标指针。' }

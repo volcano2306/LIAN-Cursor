@@ -21,23 +21,28 @@ permissions:
 
 jobs:
   original-pixels:
+    name: Original pixels from ${{ matrix.prior }}
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        prior: [Proportional, Original, Disabled, Legacy104]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Retrieve the released Windows 1.0.4 installer
+      - name: Retrieve the released installer for the upgrade
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 16f924023625739a8f8912f3500ddf66e7e77376
+          ref: ${{ matrix.prior == 'Legacy104' && '16f924023625739a8f8912f3500ddf66e7e77376' || '1ffcd89a40e4ed2cfbd19eb1a2abe7e920d87139' }}
           path: previous-release
           sparse-checkout: LIAN-Cursor-Setup.exe
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Upgrade and exercise original pixels and proportional sizing
+      - name: Upgrade and exercise automatic original-pixel rendering
         shell: powershell
-        run: .\tests\Test-OriginalPixels.ps1 -PreviousInstaller .\previous-release\LIAN-Cursor-Setup.exe -Installer .\LIAN-Cursor-Setup.exe
+        run: .\tests\Test-OriginalPixels.ps1 -PreviousInstaller .\previous-release\LIAN-Cursor-Setup.exe -Installer .\LIAN-Cursor-Setup.exe -Prior ${{ matrix.prior }}
 
   verify:
     runs-on: windows-latest

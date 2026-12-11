@@ -278,7 +278,9 @@ $runtime = Run-Install
 if ($limitation -and (([IO.File]::Exists($oldCursor)) -or ![IO.File]::Exists($oldUserFile))) {throw 'Legacy colour-pack cleanup changed unrelated files or left its old asset behind.'}
 $fresh = Invoke-Theme $runtime 'GetState'
 if (!$limitation) {
-    if (!$fresh.Enabled -or $fresh.Mode -ne 'Color' -or $fresh.Size -ne 80 -or $fresh.AvailableSizes.Count -ne 18) { throw 'The first installation did not activate the expected cursor scheme.' }
+    if (!$fresh.Enabled -or $fresh.Mode -ne 'Color' -or $fresh.Size -ne 80 -or $fresh.AvailableSizes.Count -ne 18 -or
+        $fresh.DisplayMode -ne 'Original' -or $fresh.SystemBaseSize -ne 32 -or $fresh.SharedWidthAtDisplayDpi -ne 80 -or
+        $fresh.DefaultSize -ne $fresh.StandardDefaultSize) { throw 'The first installation did not activate original pixels and the standard default cursor size.' }
     $chooser = & $powershell -NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -File (Join-Path $runtime 'ChooseSize.ps1') -CheckOnly
     $controls = ($chooser -join [Environment]::NewLine | ConvertFrom-Json)
     if ($LASTEXITCODE -ne 0 -or $controls.Selected -ne 80 -or !$controls.BrowserExtensionAvailable) { throw 'The installed control panel failed its window, slider or extension check.' }

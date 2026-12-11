@@ -64,6 +64,10 @@ if ((Test-Path -LiteralPath "$apps\$oldName") -or (Test-Path -LiteralPath (Join-
 $stateAfter = Invoke-Controller $new.InstalledRuntime 'GetState'
 if ($stateAfter.Enabled -ne $prevState.Enabled -or $stateAfter.PreferredSize -ne $prevState.PreferredSize -or
     ($stateAfter.Enabled -and $stateAfter.Size -ne 64)) { throw 'Upgrade changed activation or selected size.' }
+if ($stateAfter.DisplayMode -ne 'Original' -or
+    ($stateAfter.Enabled -and ($stateAfter.SystemBaseSize -ne 32 -or $stateAfter.SharedWidthAtDisplayDpi -ne 64))) {
+    throw 'Legacy upgrade did not select automatic original-pixel rendering.'
+}
 if ((Get-FileHash -LiteralPath $backup).Hash -ne $beforeHash) { throw 'Upgrade replaced the original recovery point.' }
 if ($State -eq 'Enabled' -and (Get-Item -LiteralPath 'HKCU:\Control Panel\Cursors').GetValue('') -cne $newName) {
     throw 'Active theme still has the old name.'
