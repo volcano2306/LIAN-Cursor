@@ -7,8 +7,8 @@
     <key>CFBundleName</key><string>LIAN-Cursor</string>
     <key>CFBundleDisplayName</key><string>LIAN-Cursor</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0.4</string>
-    <key>CFBundleVersion</key><string>104</string>
+    <key>CFBundleShortVersionString</key><string>1.0.7</string>
+    <key>CFBundleVersion</key><string>107</string>
     <key>NSHumanReadableCopyright</key><string>允许依许可非商业使用、修改和分享，禁止商用。第三方权利归各自权利人。</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>

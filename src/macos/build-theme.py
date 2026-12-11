@@ -9,6 +9,8 @@ from zipfile import ZipFile
 
 
 POINTS = 40
+POINT_SIZES = (16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96, 112, 128)
+MASTER_PIXELS = 256
 SOURCE = Path(__file__).resolve().parents[1] / "app" / "CursorSizes.zip"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 CG = "com.apple.coregraphics."
@@ -124,49 +126,153 @@ def png_chunk(name, payload):
             + struct.pack(">I", zlib.crc32(name + payload)))
 
 
-def make_representation(data, pixels):
-    frames, duration = read_frames(data)
-    rows = bytearray()
-    hotspot = None
-    for frame in frames:
-        current, scanlines = decode_cursor(frame, pixels)
-        if hotspot is not None and current != hotspot:
-            raise ValueError("Mousecape requires a shared hotspot throughout an animation")
-        hotspot = current
-        rows.extend(scanlines)
+def encode_strip(frames, pixels):
     header = struct.pack(">IIBBBBB", pixels, pixels * len(frames), 8, 6, 0, 0, 0)
-    png = (PNG_SIGNATURE + png_chunk(b"IHDR", header)
-           + png_chunk(b"sRGB", b"\0") + png_chunk(b"IDAT", zlib.compress(rows, 9))
-           + png_chunk(b"IEND", b""))
-    return png, hotspot, len(frames), duration
+    return (PNG_SIGNATURE + png_chunk(b"IHDR", header) + png_chunk(b"sRGB", b"\0")
+            + png_chunk(b"IDAT", zlib.compress(b"".join(frames), 9)) + png_chunk(b"IEND", b""))
 
 
-def build(archive):
+def original_frames(data, pixels):
+    frames, duration = read_frames(data)
+    decoded = [decode_cursor(frame, pixels) for frame in frames]
+    hotspots, scanlines = zip(*decoded)
+    if len(set(hotspots)) != 1:
+        raise ValueError("Mousecape requires a shared hotspot throughout an animation")
+    return scanlines, hotspots[0], duration
+
+
+def unfilter(scanlines, pixels):
+    """Decode RGBA only for the sizes missing from the Windows artwork."""
+    stride = 4 * pixels
+    previous = bytes(stride)
+    result = bytearray()
+    for pos in range(0, len(scanlines), stride + 1):
+        kind = scanlines[pos]
+        row = bytearray(scanlines[pos + 1:pos + 1 + stride])
+        if kind > 4:
+            raise ValueError("Unsupported PNG scanline filter")
+        if kind:
+            for i, value in enumerate(row):
+                left = row[i - 4] if i >= 4 else 0
+                above = previous[i]
+                if kind == 1:
+                    predicted = left
+                elif kind == 2:
+                    predicted = above
+                elif kind == 3:
+                    predicted = (left + above) // 2
+                else:
+                    corner = previous[i - 4] if i >= 4 else 0
+                    p = left + above - corner
+                    a, b, c = abs(p - left), abs(p - above), abs(p - corner)
+                    predicted = left if a <= b and a <= c else above if b <= c else corner
+                row[i] = (value + predicted) & 255
+        result.extend(row)
+        previous = row
+    return result
+
+
+def area_weights(source_size, target_size):
+    # Source and destination pixel edges share the integer grid source_size * target_size.
+    ranges = []
+    for dest in range(target_size):
+        start, end = dest * source_size, (dest + 1) * source_size
+        samples = []
+        for src in range(start // target_size, (end - 1) // target_size + 1):
+            length = min(end, (src + 1) * target_size) - max(start, src * target_size)
+            samples.append((src, length))
+        ranges.append(samples)
+    return ranges
+
+
+def reduce_frame(rgba, source_size, target_size):
+    """Area-average directly from the original frame, weighting RGB by alpha."""
+    ranges = area_weights(source_size, target_size)
+    area = source_size * source_size
+    rows = bytearray()
+    for y_samples in ranges:
+        rows.append(0)  # independent unfiltered PNG scanline
+        for x_samples in ranges:
+            alpha = red = green = blue = 0
+            for sy, wy in y_samples:
+                row_start = sy * source_size * 4
+                for sx, wx in x_samples:
+                    i = row_start + sx * 4
+                    weight = rgba[i + 3] * wx * wy
+                    alpha += weight
+                    red += weight * rgba[i]
+                    green += weight * rgba[i + 1]
+                    blue += weight * rgba[i + 2]
+            a = (alpha + area // 2) // area
+            if a:
+                rows.extend(((red + alpha // 2) // alpha, (green + alpha // 2) // alpha,
+                             (blue + alpha // 2) // alpha, a))
+            else:
+                rows.extend(b"\0\0\0\0")
+    return rows
+
+
+def build(archive, sizes_dir=None):
     cursors = {}
+    points = POINT_SIZES if sizes_dir else (POINTS,)
+    size_roles = {p: {} for p in points}
+    pixel_sizes = {n for p in points for n in (p, 2 * p)} | {MASTER_PIXELS}
     for name, identifiers in ROLES.items():
-        standard, hot1, count, duration = make_representation(archive.read(f"{POINTS}/{name}"), POINTS)
-        retina, hot2, count2, duration2 = make_representation(archive.read(f"{2*POINTS}/{name}"), 2*POINTS)
-        master, hot256, count256, duration256 = make_representation((SOURCE.parent / "Cursors" / name).read_bytes(), 256)
-        if (count, duration) != (count2, duration2) or (count, duration) != (count256, duration256):
-            raise ValueError(f"The animation timing of {name} differs between resolutions")
-        if any(abs(a / POINTS - b / 256) * POINTS > 0.6 for a, b in zip(hot1, hot256)):
-            raise ValueError(f"The master hotspot of {name} does not align")
-        if any(abs(2*a-b) > 1 for a, b in zip(hot1, hot2)):
-            raise ValueError(f"The two resolutions of {name} do not align")
-        definition = {
-            "FrameCount": count, "FrameDuration": duration,
-            "HotSpotX": hot2[0] / 2, "HotSpotY": hot2[1] / 2,
-            "PointsWide": float(POINTS), "PointsHigh": float(POINTS),
-            "Representations": [standard, retina],
-            # The native app uses this master for larger pointer sizes.
-            # Mousecape reads only the two standard 1x and 2x representations.
-            "LIANSource256": master,
-        }
-        for identifier in identifiers:
-            cursors[identifier] = definition
+        original = (SOURCE.parent / "Cursors" / name).read_bytes()
+        first = read_frames(original)[0][0]
+        entries = struct.unpack_from("<H", first, 4)[0]
+        available = {first[6 + 16 * i] or 256 for i in range(entries)}
+        master, master_hotspot, duration = original_frames(original, MASTER_PIXELS)
+        count = len(master)
+        pixels_png = {}
+        hotspots = {}
+        rgba_master = None
+        for pixels in sorted(pixel_sizes):
+            archive_key = f"{pixels}/{name}"
+            if pixels == MASTER_PIXELS:
+                scanlines, hotspots[pixels] = master, master_hotspot
+            elif archive_key in archive.NameToInfo or pixels in available:
+                data = archive.read(archive_key) if archive_key in archive.NameToInfo else original
+                scanlines, hotspots[pixels], frame_duration = original_frames(data, pixels)
+                if (len(scanlines), frame_duration) != (count, duration):
+                    raise ValueError(f"Animation timing differs for {name} at {pixels} pixels")
+            else:
+                if pixels >= 32 and pixels % 8 == 0:
+                    raise ValueError(f"Missing expected original for {name} at {pixels} pixels")
+                if rgba_master is None:
+                    rgba_master = [unfilter(frame, MASTER_PIXELS) for frame in master]
+                scanlines = [reduce_frame(frame, MASTER_PIXELS, pixels) for frame in rgba_master]
+            pixels_png[pixels] = encode_strip(scanlines, pixels)
+            if sizes_dir:
+                folder = sizes_dir / str(pixels)
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / (Path(name).stem + ".png")).write_bytes(pixels_png[pixels])
+        for p in points:
+            hot2 = hotspots[2 * p]
+            if p in hotspots and any(abs(2*a-b) > 1 for a, b in zip(hotspots[p], hot2)):
+                raise ValueError(f"Hotspots differ for {name} at {p} points")
+            definition = {
+                "FrameCount": count, "FrameDuration": duration,
+                "HotSpotX": hot2[0] / 2, "HotSpotY": hot2[1] / 2,
+                "PointsWide": float(p), "PointsHigh": float(p),
+            }
+            if sizes_dir:
+                filename = Path(name).stem + ".png"
+                indexed = dict(definition, Representations=[f"{p}/{filename}", f"{2*p}/{filename}"])
+                for identifier in identifiers:
+                    size_roles[p][identifier] = indexed
+            if p == POINTS:
+                embedded = dict(definition, Representations=[pixels_png[p], pixels_png[2*p]],
+                                LIANSource256=pixels_png[MASTER_PIXELS])
+                for identifier in identifiers:
+                    cursors[identifier] = embedded
+    if sizes_dir:
+        for p, roles in size_roles.items():
+            index = {"FormatVersion": 1, "PointSize": p, "Cursors": roles}
+            (sizes_dir / f"{p}.plist").write_bytes(plistlib.dumps(index, fmt=plistlib.FMT_BINARY))
     info = plistlib.loads(Path(__file__).with_name("Info.plist").read_bytes())
     return {
-        "Author": "volcano2306", "CapeName": info["CFBundleDisplayName"], "CapeVersion": 1.04,
+        "Author": "volcano2306", "CapeName": info["CFBundleDisplayName"], "CapeVersion": 1.07,
         "LIANReleaseVersion": info["CFBundleShortVersionString"],
         "LIANUsageNotice": (Path(__file__).resolve().parents[2] / "LICENSE").read_text(encoding="utf-8"),
         "Identifier": "com.github.volcano2306.lian-mouse", "Version": 2.0,
@@ -178,9 +284,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="Destination .cape file")
     parser.add_argument("--preview", type=Path, help="Write the Retina arrow as a transparent PNG")
+    parser.add_argument("--sizes", type=Path, help="Write exact native cursor images and per-size indexes")
     args = parser.parse_args()
     with ZipFile(SOURCE) as archive:
-        cape = build(archive)
+        cape = build(archive, args.sizes)
     args.output.write_bytes(plistlib.dumps(cape, fmt=plistlib.FMT_XML))
     if args.preview:
         args.preview.write_bytes(cape["Cursors"][CG + "Arrow"]["Representations"][1])

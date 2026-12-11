@@ -106,10 +106,13 @@ static CGContextRef canvas(size_t width, size_t height, void *bytes) {
     return context;
 }
 
-static NSDictionary *sizedRole(NSDictionary *role, double points) {
+// Compatibility for explicitly supplied legacy Mousecape files that only have
+// a default size. The installed application's own artwork never uses this path.
+static NSDictionary *legacyCapeRole(NSDictionary *role, double points) {
+    if (![role isKindOfClass:NSDictionary.class]) fail(@"旧主题的光标定义无效。");
     double original = [role[@"PointsWide"] doubleValue];
     NSInteger frames = [role[@"FrameCount"] integerValue];
-    if (![role isKindOfClass:NSDictionary.class] || original <= 0 || !isfinite(original) ||
+    if (original <= 0 || !isfinite(original) ||
         [role[@"PointsHigh"] doubleValue] != original || frames < 1 || frames > 24 ||
         ![role[@"Representations"] isKindOfClass:NSArray.class] || ![role[@"Representations"] count]) fail(@"光标尺寸、帧数或图像无效。");
     double x = [role[@"HotSpotX"] doubleValue], y = [role[@"HotSpotY"] doubleValue];
@@ -166,15 +169,81 @@ static NSDictionary *sizedRole(NSDictionary *role, double points) {
     return resized;
 }
 
-static NSDictionary *themeAt(NSString *path, double points) {
+static NSArray<NSNumber *> *pointSizes(void) {
+    return @[@16,@20,@24,@28,@32,@36,@40,@44,@48,@52,@56,@60,@64,@72,@80,@96,@112,@128];
+}
+
+// Locate the resources relative to Contents/Helpers/engine. A second copy of
+// a .cape outside the application remains a normal standalone Mousecape file.
+static NSURL *nativeDirectory(NSString *path) {
     if (!path.isAbsolutePath) fail(@"请提供主题文件的绝对路径。");
-    NSDictionary *theme = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:path] error:NULL];
+    NSURL *engine = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject].URLByResolvingSymlinksInPath;
+    NSURL *helpers = engine.URLByDeletingLastPathComponent;
+    if (![helpers.lastPathComponent isEqualToString:@"Helpers"]) return nil;
+    NSURL *resources = [helpers.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"Resources" isDirectory:YES];
+    NSURL *bundledCape = [resources URLByAppendingPathComponent:@"LIAN-Cursor.cape"];
+    if (![[NSURL fileURLWithPath:path].URLByResolvingSymlinksInPath.path isEqualToString:bundledCape.URLByResolvingSymlinksInPath.path]) return nil;
+    return [resources URLByAppendingPathComponent:@"CursorSizes" isDirectory:YES];
+}
+
+static NSDictionary *nativeRole(NSDictionary *role, NSURL *directory, NSInteger points) {
+    if (![role isKindOfClass:NSDictionary.class]) fail(@"光标定义无效。");
+    for (NSString *field in @[@"PointsWide",@"PointsHigh",@"HotSpotX",@"HotSpotY",@"FrameCount",@"FrameDuration"])
+        if (![role[field] isKindOfClass:NSNumber.class]) fail(@"光标缺少尺寸、热点或帧信息。");
+    double x = [role[@"HotSpotX"] doubleValue], y = [role[@"HotSpotY"] doubleValue];
+    NSInteger frames = [role[@"FrameCount"] integerValue];
+    double duration = [role[@"FrameDuration"] doubleValue];
+    if ([role[@"PointsWide"] doubleValue] != points || [role[@"PointsHigh"] doubleValue] != points ||
+        !isfinite(x) || !isfinite(y) || x < 0 || y < 0 || x >= points || y >= points ||
+        frames < 1 || frames > 24 || [role[@"FrameCount"] doubleValue] != frames ||
+        !isfinite(duration) || duration < 0 || (frames > 1 && duration <= 0)) fail(@"光标尺寸、热点或播放速度无效。");
+    NSArray *paths = role[@"Representations"];
+    if (![paths isKindOfClass:NSArray.class] || paths.count != 2) fail(@"光标缺少标准或 Retina 原图。");
+    NSMutableArray *images = [NSMutableArray arrayWithCapacity:2];
+    for (NSUInteger index = 0; index < paths.count; index++) {
+        NSInteger width = points * (NSInteger)(index + 1);
+        NSString *relative = paths[index];
+        if (![relative isKindOfClass:NSString.class] || relative.pathComponents.count != 2 ||
+            ![relative.pathComponents.firstObject isEqualToString:[@(width) stringValue]] ||
+            ![relative.pathExtension isEqualToString:@"png"]) fail(@"光标原图路径无效。");
+        NSURL *file = [directory URLByAppendingPathComponent:relative].URLByResolvingSymlinksInPath;
+        if (![file.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.path isEqualToString:directory.path]) fail(@"光标原图路径无效。");
+        NSData *image = [NSData dataWithContentsOfURL:file options:NSDataReadingMappedIfSafe error:NULL];
+        if (!image.length) fail([NSString stringWithFormat:@"无法读取光标原图 %@。",relative]);
+        CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)image,NULL);
+        NSDictionary *meta = nil;
+        if (source) {
+            if (CGImageSourceGetCount(source) == 1 && [(__bridge NSString *)CGImageSourceGetType(source) isEqualToString:@"public.png"])
+                meta = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL));
+            CFRelease(source);
+        }
+        if ([meta[(__bridge NSString *)kCGImagePropertyPixelWidth] integerValue] != width ||
+            [meta[(__bridge NSString *)kCGImagePropertyPixelHeight] integerValue] != width * frames)
+            fail(@"光标原图与所选尺寸或动画帧数不一致。");
+        [images addObject:image];
+    }
+    NSMutableDictionary *result = [role mutableCopy];
+    result[@"Representations"] = images;
+    return result;
+}
+
+static NSDictionary *themeAt(NSString *path, NSURL *nativeDir, NSInteger points) {
+    NSURL *file = nativeDir ? [nativeDir URLByAppendingPathComponent:[NSString stringWithFormat:@"%ld.plist",(long)points]] :
+                              [NSURL fileURLWithPath:path];
+    NSDictionary *theme = [NSDictionary dictionaryWithContentsOfURL:file error:NULL];
+    if (nativeDir && (![theme[@"FormatVersion"] isEqual:@1] || ![theme[@"PointSize"] isEqual:@(points)]))
+        fail([NSString stringWithFormat:@"无法读取 %ld 点光标原图，请重新复制完整的应用。",(long)points]);
     NSDictionary *cursors = theme[@"Cursors"];
     if (![cursors isKindOfClass:NSDictionary.class] || !cursors[@"com.apple.coregraphics.Arrow"] || cursors.count > 100) fail(@"无法打开 LIAN-Cursor 光标主题。");
-    NSMutableDictionary *result = [NSMutableDictionary dictionary];
-    for (NSString *key in ordered(cursors)) {
-        if (![key hasPrefix:@"com.apple.coregraphics."] && ![key hasPrefix:@"com.apple.cursor."]) fail(@"未知的系统光标标识。");
-        result[key] = sizedRole(cursors[key],points);
+    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:cursors.count];
+    NSMutableDictionary *loaded = [NSMutableDictionary dictionary];
+    for (NSString *key in cursors) {
+        if (![key isKindOfClass:NSString.class] || (![key hasPrefix:@"com.apple.coregraphics."] && ![key hasPrefix:@"com.apple.cursor."])) fail(@"未知的系统光标标识。");
+        NSDictionary *role = cursors[key];
+        if (!loaded[role]) {
+            loaded[role] = nativeDir ? nativeRole(role,nativeDir,points) : legacyCapeRole(role,points);
+        }
+        result[key] = loaded[role];
     }
     return result;
 }
@@ -356,7 +425,10 @@ int main(int argc, const char *argv[]) {
                 NSScanner *scanner = [NSScanner scannerWithString:@(argv[3])];
                 if (![scanner scanInteger:&points] || !scanner.isAtEnd || points < 16 || points > 128) fail(@"请选择 16 至 128 点。");
             }
-            NSDictionary *theme = apply || test ? themeAt(@(argv[2]),points) : nil;
+            NSString *path = apply || test ? @(argv[2]) : nil;
+            NSURL *nativeDir = path ? nativeDirectory(path) : nil;
+            if (nativeDir && ![pointSizes() containsObject:@(points)]) fail(@"请选择应用支持的 18 档尺寸之一。");
+            NSDictionary *theme = path ? themeAt(path,nativeDir,points) : nil;
             if (status) {
                 NSDictionary *state = loadState();
                 BOOL enabled = NO;
@@ -371,6 +443,15 @@ int main(int argc, const char *argv[]) {
             }
             connectToDesktop();
             if (test) {
+                if (nativeDir) {
+                    NSSet *roles = [NSSet setWithArray:theme.allKeys];
+                    for (NSNumber *size in pointSizes()) if (size.integerValue != points) {
+                        @autoreleasepool {
+                            NSDictionary *other = themeAt(path,nativeDir,size.integerValue);
+                            if (![roles isEqualToSet:[NSSet setWithArray:other.allKeys]]) fail(@"部分尺寸缺少光标角色。");
+                        }
+                    }
+                }
                 NSMutableDictionary *readable = [NSMutableDictionary dictionary];
                 for (NSString *key in ordered(theme)) if (readRole(key)) readable[key] = @YES;
                 if (!arrowPresent(readable)) fail(@"系统未提供可读取的主箭头；光标主题文件已通过检查。");

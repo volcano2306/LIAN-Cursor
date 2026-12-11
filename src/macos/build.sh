@@ -14,8 +14,8 @@ cp "$src/Info.plist" "$contents/"
 cp "$src/Mousecape-LICENSE.txt" "$res/"
 cp "$src/../../LICENSE" "$res/LICENSE.txt"
 cp "$res/LICENSE.txt" "$stage/LICENSE.txt"
-python3 "$src/build-theme.py" "$res/LIAN-Cursor.cape" --preview "$res/Preview.png"
-python3 "$src/build-preview.py" "$res/LIAN-Cursor.cape" "$res/Preview.html"
+python3 "$src/build-theme.py" "$res/LIAN-Cursor.cape" --preview "$res/Preview.png" --sizes "$res/CursorSizes"
+python3 "$src/build-preview.py" "$res/CursorSizes" "$res/Preview.html"
 
 # The Windows icon already contains the project artwork as lossless PNGs.
 iconset="$work/AppIcon.iconset"

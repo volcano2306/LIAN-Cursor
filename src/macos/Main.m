@@ -211,8 +211,8 @@ static NSView *Spacer(void) {
     NSNumber *size = [self selectedSize];
     self.sizeLabel.stringValue = [NSString stringWithFormat:@"%@ 点 · 2× 图像 %ld 像素", size, (long)size.integerValue * 2];
     self.slider.enabled = !self.busy;
-    self.applyButton.title = self.enabled ? @"应用大小" : @"启用光标";
-    self.applyButton.enabled = !self.busy && !self.needsRecovery && (!self.enabled || ![size isEqual:self.activeSize]);
+    self.applyButton.title = !self.enabled ? @"启用光标" : [size isEqual:self.activeSize] ? @"重新应用" : @"应用大小";
+    self.applyButton.enabled = !self.busy && !self.needsRecovery;
     self.restoreButton.enabled = !self.busy && (self.enabled || self.needsRecovery);
     self.aliasButton.enabled = !self.busy;
 }
@@ -236,7 +236,9 @@ static NSView *Spacer(void) {
 
 - (void)openPreview:(id)sender {
     NSURL *file = [NSBundle.mainBundle URLForResource:@"Preview" withExtension:@"html"];
-    if (!file || ![NSWorkspace.sharedWorkspace openURL:file])
+    NSURLComponents *preview = file ? [NSURLComponents componentsWithURL:file resolvingAgainstBaseURL:NO] : nil;
+    preview.fragment = self.selectedSize.stringValue;
+    if (!preview.URL || ![NSWorkspace.sharedWorkspace openURL:preview.URL])
         [self alert:@"未能打开光标预览" detail:@"请确认已复制完整的 LIAN-Cursor 应用，并已设置默认浏览器。"];
 }
 
@@ -348,6 +350,10 @@ int main(int argc, const char *argv[]) {
                 panel.applyButton.action == @selector(apply:) && panel.restoreButton.action == @selector(restore:) &&
                 panel.aliasButton.action == @selector(createAlias:) && panel.previewButton.action == @selector(openPreview:) &&
                 [NSBundle.mainBundle URLForResource:@"Preview" withExtension:@"html"] && panel.slider.frame.size.width > 100;
+            panel.enabled = YES;
+            panel.activeSize = saved;
+            [panel updateControls];
+            ready = ready && panel.applyButton.enabled && [panel.applyButton.title isEqualToString:@"重新应用"];
             puts(ready ? "Mac settings window and 18 size stops verified." : "Mac settings window test failed.");
             return ready ? 0 : 1;
         }

@@ -1,7 +1,6 @@
 name: macOS application
 on:
   push:
-    branches: [main]
     paths:
       - 'LICENSE'
       - 'src/macos/**'
@@ -9,6 +8,8 @@ on:
       - 'src/app/Cursors/**'
       - 'src/installer/app.ico'
       - 'tests/Mac-VisibleCursor.m'
+      - 'tests/Mac-RegisteredPixels.m'
+      - 'tests/test-macos-pixels.py'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
 permissions:
@@ -36,7 +37,7 @@ jobs:
       matrix:
         os: [macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -45,5 +46,12 @@ jobs:
         with:
           name: LIAN-Cursor-macOS
           path: ${{ runner.temp }}/dist
-      - name: Mount the shipped image, verify, apply, resize and restore
-        run: bash src/macos/verify.sh "$RUNNER_TEMP/dist"
+      - name: Retrieve the previously published Mac disk image for upgrade testing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0.4 --repo "$GITHUB_REPOSITORY" --pattern LIAN-Cursor-macOS.dmg --dir "$RUNNER_TEMP/previous-release"
+          cd "$RUNNER_TEMP/previous-release"
+          echo '36b3f1310c96c2b9ceee6830bbc07e07dcd6abf2bbbc1fd4ef38a56b336a389e  LIAN-Cursor-macOS.dmg' | shasum -a 256 -c -
+      - name: Mount, upgrade, exercise every size on WindowServer and restore
+        run: bash src/macos/verify.sh "$RUNNER_TEMP/dist" "$RUNNER_TEMP/previous-release/LIAN-Cursor-macOS.dmg"
