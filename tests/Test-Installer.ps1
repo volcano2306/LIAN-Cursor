@@ -67,6 +67,17 @@ function Read-Scheme {
     return ($entries | ConvertTo-Json -Depth 4 -Compress)
 }
 
+function Compare-BrowserPayload([string]$destination) {
+    $source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\src\browser')).Path
+    $paths = @((Get-ChildItem -LiteralPath $source -File).FullName) + @((Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\LICENSE')).Path)
+    foreach ($path in $paths) {
+        $name = [IO.Path]::GetFileName($path)
+        if ($name -ceq 'LICENSE') { $name = 'LICENSE.txt' }
+        $copy = Join-Path $destination $name
+        if (![IO.File]::Exists($copy) -or (Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $path).Hash) { throw "Packaged browser file differs: $name" }
+    }
+}
+
 function Invoke-Native([string]$file, [string]$arguments) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $file
@@ -96,7 +107,42 @@ if ($Mode -eq 'Archive') {
     & $sevenZip x -y -bso0 -bsp0 "-o$out" -- $Installer
     if ($LASTEXITCODE -ne 0) { throw '7-Zip could not extract the self-contained installer.' }
     $null = Compare-Payload $out
-    Report 'The submitted EXE was extracted offline. The fixed-colour cursor pack and all runtime files match the release sources byte for byte.'
+    $manifests = @(Get-ChildItem -LiteralPath $out -File -Filter manifest.json -Recurse)
+    if ($manifests.Count -ne 1) {throw 'Expected one unpacked Chromium extension.'}
+    $browser = $manifests[0].DirectoryName
+    Compare-BrowserPayload $browser
+    $sync = (Get-ChildItem -LiteralPath $out -File -Recurse -Filter BrowserPayload.ps1 | Select-Object -First 1).FullName
+    if (!$sync -or (Get-FileHash -LiteralPath $sync).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '..\src\installer\BrowserPayload.ps1')).Hash) { throw 'Extension updater does not match its source.' }
+    $localState = Join-Path $work 'Simulated app data'
+    $managed = Join-Path $localState 'BrowserGrab'
+    $index = Join-Path $localState 'BrowserGrab.files.json'
+    $undo = Join-Path $work 'Rollback'
+    & $sync -Action Install -Owner Portable -Source $browser -StateRoot $localState
+    Compare-BrowserPayload $managed
+    $oldIndex = (Get-FileHash -LiteralPath $index).Hash
+    $upgradeSource = [IO.Directory]::CreateDirectory((Join-Path $work 'New extension')).FullName
+    foreach ($asset in (Get-ChildItem -LiteralPath $browser -File)) { [IO.File]::Copy($asset.FullName,(Join-Path $upgradeSource $asset.Name)) }
+    $newPopup = Join-Path $upgradeSource 'popup.html'
+    [IO.File]::AppendAllText($newPopup,'<!-- newer version -->')
+    & $sync -Action Install -Owner Installer -Source $upgradeSource -StateRoot $localState -RollbackDir $undo
+    if ((Get-FileHash -LiteralPath $newPopup).Hash -ne (Get-FileHash -LiteralPath (Join-Path $managed 'popup.html')).Hash) { throw 'Extension upgrade did not replace the old file at its stable path.' }
+    if (@((ConvertFrom-Json ([IO.File]::ReadAllText($index))).Owners).Count -ne 2) { throw 'Missing shared extension ownership.' }
+    & $sync -Action Rollback -Owner Installer -StateRoot $localState -RollbackDir $undo
+    if ((Get-FileHash -LiteralPath $index).Hash -ne $oldIndex) { throw 'Extension rollback did not restore ownership.' }
+    Compare-BrowserPayload $managed
+    & $sync -Action Install -Owner Installer -Source $browser -StateRoot $localState
+    & $sync -Action Remove -Owner Installer -StateRoot $localState
+    Compare-BrowserPayload $managed
+    $changed = Join-Path $managed 'popup.html'
+    $note = Join-Path $managed 'user-note.txt'
+    [IO.File]::WriteAllText($changed,'user edit')
+    [IO.File]::WriteAllText($note,'user file')
+    $null = & $sync -Action Install -Owner Portable -Source $browser -StateRoot $localState
+    & $sync -Action Remove -Owner Portable -StateRoot $localState
+    $null = & $sync -Action Install -Owner Installer -Source $browser -StateRoot $localState
+    if ([IO.File]::Exists($index) -or [IO.File]::Exists((Join-Path $managed 'manifest.json')) -or
+        [IO.File]::ReadAllText($changed) -ne 'user edit' -or [IO.File]::ReadAllText($note) -ne 'user file') { throw 'Unmanaged or modified extension files were overwritten or removed.' }
+    Report 'The offline EXE contains the matching cursor runtime, browser extension and license. Extension rollback, shared portable ownership, uninstall and user-file preservation passed in isolation.'
     return
 }
 
@@ -112,8 +158,10 @@ $shortcut = Join-Path $desktop 'LIAN-MOUSE.lnk'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LIAN-MOUSE'
 $installRoot = Join-Path $work '自选目录 (offline)\LIAN-MOUSE'
 $local = [Environment]::GetFolderPath('LocalApplicationData')
+$browserFolder = Join-Path $local 'LIAN-MOUSE\BrowserGrab'
+$browserIndex = Join-Path $local 'LIAN-MOUSE\BrowserGrab.files.json'
 $restorePoint = Join-Path $local 'LianKeepsakeCursor\original.clixml'
-if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $restorePoint)) {
+if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $restorePoint) -or (Test-Path -LiteralPath $browserFolder) -or (Test-Path -LiteralPath $browserIndex)) {
     throw 'Expected a clean runner profile.'
 }
 $initial = Read-Scheme
@@ -198,6 +246,7 @@ function Run-Install {
     $extras = @(Get-ChildItem -LiteralPath $desktop -File -Filter '*.lnk' | Where-Object Name -notin $beforeShortcuts)
     if ($extras.Count -ne 1 -or $extras[0].Name -ne 'LIAN-MOUSE.lnk') { throw 'Expected exactly one new desktop shortcut.' }
     $runtime = Compare-Payload $installRoot
+    Compare-BrowserPayload $browserFolder
     # Explorer's ShellLink object preserves Unicode paths across code pages.
     $shell = New-Object -ComObject Shell.Application
     try {
@@ -229,7 +278,8 @@ $fresh = Invoke-Theme $runtime 'GetState'
 if (!$limitation) {
     if (!$fresh.Enabled -or $fresh.Mode -ne 'Color' -or $fresh.Size -ne 80 -or $fresh.AvailableSizes.Count -ne 18) { throw 'The first installation did not activate the expected cursor scheme.' }
     $chooser = & $powershell -NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -File (Join-Path $runtime 'ChooseSize.ps1') -CheckOnly
-    if ($LASTEXITCODE -ne 0 -or (($chooser -join [Environment]::NewLine | ConvertFrom-Json).Selected -ne 80)) { throw 'The installed control panel failed its window/slider check.' }
+    $controls = ($chooser -join [Environment]::NewLine | ConvertFrom-Json)
+    if ($LASTEXITCODE -ne 0 -or $controls.Selected -ne 80 -or !$controls.BrowserExtensionAvailable) { throw 'The installed control panel failed its window, slider or extension check.' }
     $saved = (Get-FileHash -LiteralPath $restorePoint).Hash
     $legacy = Invoke-Theme $runtime 'SetSize' 64 'Inverted'
     if ($legacy.Mode -ne 'Color' -or $legacy.Size -ne 64) {throw 'The former style argument must select fixed colour at the requested size.'}
@@ -247,6 +297,8 @@ if (!$limitation) { $null = Invoke-Theme $runtime 'Install' 80 'Color' }
 
 $note = Join-Path $installRoot 'user-note.txt'
 [IO.File]::WriteAllText($note, 'user file')
+$browserNote = Join-Path $browserFolder 'user-note.txt'
+[IO.File]::WriteAllText($browserNote,'user file')
 $uninstall = Join-Path $installRoot 'Uninstall.exe'
 Invoke-Native $uninstall '/S'
 $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -256,6 +308,7 @@ while ($timer.Elapsed.TotalSeconds -lt 60 -and ((Test-Path -LiteralPath $uninsta
 if ((Read-Scheme) -ne $initial) { throw 'Uninstall did not restore the original Windows cursor settings.' }
 if ((Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $runtime) -or [IO.File]::Exists($uninstall)) { throw 'Uninstall left installed files or shell registration behind.' }
 if (![IO.File]::Exists($note) -or [IO.File]::ReadAllText($note) -ne 'user file') { throw 'Uninstall removed unrelated user data.' }
+if ([IO.File]::Exists($browserIndex) -or [IO.File]::Exists((Join-Path $browserFolder 'manifest.json')) -or [IO.File]::ReadAllText($browserNote) -ne 'user file') { throw 'Uninstall removed unrelated browser files or left its own extension installed.' }
 if (!$limitation) {
     Report 'A clean Windows installation, custom path with spaces and Unicode, single desktop shortcut, active and disabled reinstall, and uninstall with exact settings restoration all passed.'
 } else {

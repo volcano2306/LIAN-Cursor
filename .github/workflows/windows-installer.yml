@@ -6,8 +6,11 @@ on:
       - 'LIAN-MOUSE-Setup.exe'
       - 'LICENSE'
       - 'src/app/**'
+      - 'src/browser/**'
       - 'src/installer/**'
       - 'tests/Test-Installer.ps1'
+      - 'tests/test-browser-pan.cjs'
+      - 'tests/browser-pan-fixture.html'
       - '.github/workflows/windows-installer.yml'
   workflow_dispatch:
 
@@ -28,5 +31,9 @@ jobs:
           persist-credentials: false
       - name: Verify the offline payload in the submitted EXE
         run: .\tests\Test-Installer.ps1 -Mode Archive -Installer .\LIAN-MOUSE-Setup.exe -Payload .\src\app
+      - name: Pan a zoomed image with the themed hand in Edge
+        run: |
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          node .\tests\test-browser-pan.cjs --browser $edge --test-origin --dpr 2
       - name: Install, reinstall and uninstall in a clean Windows profile
         run: .\tests\Test-Installer.ps1 -Mode Lifecycle -Installer .\LIAN-MOUSE-Setup.exe -Payload .\src\app

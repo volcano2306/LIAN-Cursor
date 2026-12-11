@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "LIAN-MOUSE 平移抓手",
+  "version": "1.0.0",
+  "minimum_chrome_version": "102",
+  "description": "在你启用的网站上，把平移视图的系统张手和握手换成 LIAN-MOUSE 抓手。",
+  "permissions": ["activeTab", "scripting"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "web_accessible_resources": [{
+    "resources": ["Grab.png", "Grabbing.png"],
+    "matches": ["http://*/*", "https://*/*"],
+    "use_dynamic_url": true
+  }],
+  "background": {"service_worker": "sites.js"},
+  "action": {"default_popup": "popup.html", "default_title": "LIAN-MOUSE 平移抓手"}
+}

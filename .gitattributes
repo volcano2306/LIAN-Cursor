@@ -4,6 +4,8 @@
 *.nsi text eol=lf
 *.md text eol=lf
 *.css text eol=lf
+src/browser/*.js text eol=lf
+src/browser/*.json text eol=lf
 *.html text eol=lf linguist-generated=true
 *.yml text eol=lf
 *.cur binary

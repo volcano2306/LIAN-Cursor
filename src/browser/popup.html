@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>LIAN-MOUSE 平移抓手</title>
+<style>
+:root{color-scheme:light dark;font:14px/1.5 system-ui,sans-serif}
+body{margin:0;padding:16px;width:234px;color:CanvasText;background:Canvas}
+h1{margin:0 0 2px;font-size:16px}p{margin:0 0 12px;color:GrayText;overflow-wrap:anywhere}
+button{width:100%;padding:7px 10px;margin:4px 0;font:inherit;border-radius:7px;border:1px solid ButtonBorder;color:ButtonText;background:ButtonFace;cursor:pointer}
+button:disabled{color:GrayText;cursor:default}#status:not(:empty){margin:8px 0 0}
+</style></head><body>
+<h1>LIAN-MOUSE 平移抓手</h1><p id="host"></p>
+<button id="page" disabled>在当前页启用</button><button id="site" disabled>始终在此网站启用</button>
+<p id="status" role="status"></p><script src="popup.js"></script></body></html>

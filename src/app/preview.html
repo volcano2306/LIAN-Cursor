@@ -69,7 +69,7 @@ body[data-dragging] *{cursor:var(--drag-cursor,grabbing)!important}
  .stage-tools{grid-row:2}.stage-tools input{width:100%}#unpin{grid-column:1/-1;grid-row:3;justify-self:start}}
 @media(max-width:480px){.features{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:10px 6px}.feature img{width:clamp(85px,26vw,118px);height:clamp(85px,26vw,118px)}}
 @media(max-width:370px){.head-tools{max-width:99px}.masthead h1{font-size:34px}}
-.feature[data-role="Grab"]{touch-action:none;user-select:none}
+.feature[data-role="Grab"],.tile[data-role="Grab"]{touch-action:none;user-select:none}
 .lab #drag-zone{cursor:var(--pointer,grab)}
 .cursor-art{position:relative;display:inline-grid;vertical-align:middle;place-items:center;line-height:0;pointer-events:none}
 .feature .cursor-art>img{max-width:min(100%,var(--hero-limit,128px));height:auto;aspect-ratio:1}
@@ -345,7 +345,8 @@ function placeGrip(x,y){
 function startGrip(owner,id,dx=0,dy=0){
  if(busy)endBusy();
  drag={owner,id,dx,dy};changePose(1);
- owner.setAttribute("aria-pressed","true");document.body.dataset.dragging="true";
+ if(owner===zone||owner===heroCards.get("Grab").button)owner.setAttribute("aria-pressed","true");
+ document.body.dataset.dragging="true";
  if(owner===zone)grip.textContent="拖动中";
  redraw();
 }
@@ -353,14 +354,19 @@ function releaseGrip(el,instant=false){
  if(!drag)return;
  const {owner,id}=drag;drag=null;changePose(0,instant);
  if(id!==null&&owner.hasPointerCapture(id))owner.releasePointerCapture(id);
- owner.setAttribute("aria-pressed","false");grip.textContent="拖动我";
+ if(owner===zone||owner===heroCards.get("Grab").button)owner.setAttribute("aria-pressed","false");
+ grip.textContent="拖动我";
  delete document.body.dataset.dragging;document.body.style.removeProperty("--drag-cursor");
  setHover(el);
 }
-for(const owner of [zone,heroCards.get("Grab").button]){
+const grabTile=cards.get("Grab").button;
+for(const owner of [zone,heroCards.get("Grab").button,grabTile,stage]){
  owner.addEventListener("pointerdown",e=>{
   if(!e.isPrimary||e.button!==0||drag)return;
-  e.preventDefault();owner.focus({preventScroll:true});rememberPointer(e);owner.setPointerCapture(e.pointerId);
+  if(owner===stage){
+   if(busy||pinned!=="Grab"||e.target.closest("button,input,a,label,[contenteditable]"))return;
+  }else owner.focus({preventScroll:true});
+  e.preventDefault();rememberPointer(e);owner.setPointerCapture(e.pointerId);
   let dx=0,dy=0;
   if(owner===zone){
    const pos=gripPosition(),r=zone.getBoundingClientRect(),x=e.clientX-r.left-zone.clientLeft,y=e.clientY-r.top-zone.clientTop;
@@ -379,16 +385,19 @@ for(const owner of [zone,heroCards.get("Grab").button]){
    placeGrip(e.clientX-r.left-zone.clientLeft+drag.dx,e.clientY-r.top-zone.clientTop+drag.dy);
   }
  });
- owner.addEventListener("pointerup",e=>{if(drag?.id===e.pointerId)releaseGrip(document.elementFromPoint(e.clientX,e.clientY));});
+ owner.addEventListener("pointerup",e=>{if(drag?.owner===owner&&drag.id===e.pointerId)releaseGrip(document.elementFromPoint(e.clientX,e.clientY));});
  for(const signal of ["pointercancel","lostpointercapture"])owner.addEventListener(signal,e=>{
   if(drag?.owner===owner&&drag.id===e.pointerId)releaseGrip(null);
  });
  owner.addEventListener("pointerleave",e=>{
   if(!e.relatedTarget&&drag?.owner===owner&&drag.id===e.pointerId)releaseGrip(null);
  });
+ if(owner===stage)continue;
  owner.addEventListener("keydown",e=>{
   if(e.key===" "||e.key==="Enter"){
-   e.preventDefault();if(!e.repeat&&!drag)startGrip(owner,null);return;
+   e.preventDefault();
+   if(!e.repeat&&!drag){if(owner===grabTile)select("Grab");startGrip(owner,null);}
+   return;
   }
   if(drag?.owner!==owner)return;
   if(e.key==="Escape"){e.preventDefault();releaseGrip(owner);return;}

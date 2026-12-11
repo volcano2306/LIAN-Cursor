@@ -108,6 +108,12 @@ try {
       <Button x:Name="RestoreButton" DockPanel.Dock="Left" Padding="12,5" Content="恢复原光标"/>
       <Button x:Name="ApplyButton" DockPanel.Dock="Right" IsDefault="True" Padding="17,5"/>
     </DockPanel>
+    <Expander x:Name="BrowserTools" Header="浏览器看图抓手" Visibility="Collapsed" Margin="0,17,0,0" FontSize="13">
+      <StackPanel Margin="19,7,0,0">
+        <TextBlock TextWrapping="Wrap" Foreground="#454545" Text="在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择“加载已解压的扩展”，载入下方文件夹。在原本就能用抓手平移大图的网页上，点扩展图标启用。"/>
+        <Button x:Name="OpenBrowserFolder" Content="打开扩展文件夹" HorizontalAlignment="Left" Padding="9,3" Margin="0,7,0,0"/>
+      </StackPanel>
+    </Expander>
   </StackPanel>
 </Window>
 '@
@@ -129,6 +135,26 @@ try {
     $button.Content=$applyText
     $window.FindName('ThemeStatus').Text=if ($state.Enabled) {'主题已启用'} else {'主题已关闭'}
     $problem = $window.FindName('Problem')
+    $stateRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'LIAN-MOUSE'
+    $browserFolder = Join-Path $stateRoot 'BrowserGrab'
+    $browserIndex = Join-Path $stateRoot 'BrowserGrab.files.json'
+    $browserAvailable = $false
+    if ([IO.File]::Exists($browserIndex) -and [IO.File]::Exists((Join-Path $browserFolder 'manifest.json'))) {
+        try {
+            $package = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($browserIndex))
+            $browserAvailable = $package.Format -ceq 'volcano2306.LIAN-MOUSE.BrowserGrab/1'
+        } catch { $browserAvailable = $false }
+    }
+    if ($browserAvailable) {
+        $window.FindName('BrowserTools').Visibility = 'Visible'
+        $window.FindName('OpenBrowserFolder').Add_Click({
+            try {
+                $open = [Diagnostics.ProcessStartInfo]::new($browserFolder)
+                $open.UseShellExecute = $true
+                [void][Diagnostics.Process]::Start($open)
+            } catch { $problem.Text=$_.Exception.Message; $problem.Visibility='Visible' }
+        })
+    }
     $slider.Maximum = $sizes.Count - 1
     $slider.Value = [Array]::IndexOf($sizes, [int]$nearest)
     $showSizes={
@@ -142,7 +168,7 @@ try {
         $track = $slider.Template.FindName('PART_Track',$slider)
         if (-not $track -or -not $track.Thumb) { throw '光标尺寸滑块模板无效。' }
         [pscustomobject]@{ Title=$window.Title; AvailableSizes=$sizes; Selected=[int]$nearest; DefaultSelected=$defaults[[int]$slider.Value]
-            ThumbWidth=$track.Thumb.Width; ThumbHeight=$track.Thumb.Height; Enabled=$state.Enabled; RestoreAvailable=$restore.IsEnabled } | ConvertTo-Json -Compress
+            ThumbWidth=$track.Thumb.Width; ThumbHeight=$track.Thumb.Height; Enabled=$state.Enabled; RestoreAvailable=$restore.IsEnabled; BrowserExtensionAvailable=$browserAvailable } | ConvertTo-Json -Compress
         return
     }
 

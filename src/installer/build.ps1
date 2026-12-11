@@ -3,13 +3,14 @@
 param(
     [string]$PayloadDir,
     [string]$OutputDir,
-    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.2',
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.3',
     [string]$Compiler = 'makensis.exe'
 )
 $ErrorActionPreference = 'Stop'
 if (!$PayloadDir) { $PayloadDir = Join-Path $PSScriptRoot '..\app' }
 if (!$OutputDir) { $OutputDir = Join-Path $PSScriptRoot 'out' }
 $payload = (Resolve-Path -LiteralPath $PayloadDir).Path
+$browser = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\browser')).Path
 $licenseFile = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\LICENSE')).Path
 $output = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)).FullName
 $compilerPath = (Get-Command $Compiler -CommandType Application -ErrorAction Stop).Source
@@ -40,6 +41,16 @@ try {
     $include.Add('  File "/oname=app.ico" "${PRODUCTICON}"')
     $include.Add('  File "/oname=LICENSE.txt" "${LICENSE_FILE}"')
     $include.Add('!macroend')
+    $include.Add('!macro ExtractBrowser destination')
+    $include.Add('  SetOutPath "${destination}"')
+    if (!(Test-Path -LiteralPath (Join-Path $browser 'manifest.json') -PathType Leaf)) { throw 'The extension manifest is missing.' }
+    foreach ($file in (Get-ChildItem -LiteralPath $browser -Force | Sort-Object Name)) {
+        if ($file.PSIsContainer -or $file.Name -notmatch '^[a-z0-9][a-z0-9._-]*$') { throw "Unexpected browser extension entry: $($file.Name)" }
+        $include.Add('  File "${BROWSER}\'+$file.Name+'"')
+        $ledger.Add('BrowserGrab\'+$file.Name+'='+(Get-FileHash -LiteralPath $file.FullName).Hash)
+    }
+    $include.Add('  File "/oname=LICENSE.txt" "${LICENSE_FILE}"')
+    $include.Add('!macroend')
     $include.Add('!macro RemoveDualPack destination')
     foreach($file in $cursorFiles) { $include.Add('  Delete "${destination}\Color\Cursors\'+$file+'"') }
     $include.Add('  Delete "${destination}\Color\CursorSizes.zip"')
@@ -64,7 +75,7 @@ try {
     try { $id = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes(($ledger -join '|')))).Replace('-','').Substring(0,12) }
     finally { $hash.Dispose() }
     $artifact = Join-Path $output 'LIAN-MOUSE-Setup.exe'
-    $argsList = @('/INPUTCHARSET','UTF8','/V2','/WX',('/DPAYLOAD='+$payload),('/DPRODUCTICON='+(Join-Path $PSScriptRoot 'app.ico')),('/DLICENSE_FILE='+$licenseFile),('/DARTIFACT='+$artifact),('/DPAYLOAD_INCLUDE='+$inc),('/DRELEASE='+$Version),('/DBUILDID=v'+$Version+'-'+$id),(Join-Path $PSScriptRoot 'setup.nsi'))
+    $argsList = @('/INPUTCHARSET','UTF8','/V2','/WX',('/DPAYLOAD='+$payload),('/DBROWSER='+$browser),('/DPRODUCTICON='+(Join-Path $PSScriptRoot 'app.ico')),('/DLICENSE_FILE='+$licenseFile),('/DARTIFACT='+$artifact),('/DPAYLOAD_INCLUDE='+$inc),('/DRELEASE='+$Version),('/DBUILDID=v'+$Version+'-'+$id),(Join-Path $PSScriptRoot 'setup.nsi'))
     & $compilerPath @argsList
     if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $artifact -PathType Leaf)) { throw "NSIS failed (exit $LASTEXITCODE)." }
     Get-FileHash -LiteralPath $artifact -Algorithm SHA256

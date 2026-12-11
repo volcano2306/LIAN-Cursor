@@ -62,6 +62,7 @@ Var MovedLink
 Var MovedUninstaller
 Var HadLink
 Var HadUninstaller
+Var BrowserStaged
 
 Var Staged
 
@@ -142,6 +143,11 @@ FunctionEnd
 
 Function Rollback
   SetOutPath "$TEMP"
+  ${If} $BrowserStaged == 1
+    nsExec::ExecToLog '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\BrowserPayload.ps1" -Action Rollback -Owner Installer -RollbackDir "$PLUGINSDIR\browser-rollback"'
+    Pop $0
+    StrCpy $BrowserStaged 0
+  ${EndIf}
   ${If} $MovedLink == 1
     ${If} $HadLink == 1
       CopyFiles /SILENT "$PLUGINSDIR\old-link.lnk" "$DESKTOP\LIAN-MOUSE.lnk"
@@ -213,6 +219,14 @@ Section "LIAN-MOUSE" Main
   StrCpy $MovedUninstaller 1
   !insertmacro CopyChecked "$PLUGINSDIR\new-link.lnk" "$DESKTOP\LIAN-MOUSE.lnk" noaccess
   StrCpy $MovedLink 1
+  SetOutPath "$PLUGINSDIR"
+  File "BrowserPayload.ps1"
+  !insertmacro ExtractBrowser "$PLUGINSDIR\BrowserGrab"
+  nsExec::ExecToLog '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\BrowserPayload.ps1" -Action Install -Owner Installer -Source "$PLUGINSDIR\BrowserGrab" -RollbackDir "$PLUGINSDIR\browser-rollback"'
+  Pop $0
+  StrCmp $0 0 +2
+    Goto noaccess
+  StrCpy $BrowserStaged 1
   ; Keep the old runtime until registration and the controller's reversible
   ; activation both succeed. A registry failure must precede any theme switch.
   ClearErrors
@@ -228,6 +242,7 @@ Section "LIAN-MOUSE" Main
   DetailPrint "$1"
   StrCmp $0 0 completed registrationFailed
   completed:
+    StrCpy $BrowserStaged 0
     StrCpy $Staged 0
     StrCpy $MovedLink 0
     StrCpy $MovedUninstaller 0
@@ -267,6 +282,9 @@ Section "LIAN-MOUSE" Main
 SectionEnd
 
 Section "Uninstall"
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "BrowserPayload.ps1"
   nsExec::ExecToStack '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$OldRuntime\CursorTheme.ps1" -Action Restore -RemoveScheme'
   Pop $0
   Pop $1
@@ -274,6 +292,13 @@ Section "Uninstall"
   ${If} $0 != 0
     MessageBox MB_OK|MB_ICONSTOP "$(RestoreError)" /SD IDOK
     SetErrorLevel 2
+    Abort
+  ${EndIf}
+  nsExec::ExecToLog '"$PsExe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\BrowserPayload.ps1" -Action Remove -Owner Installer'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_OK|MB_ICONSTOP "$(BadPath)" /SD IDOK
+    SetErrorLevel 5
     Abort
   ${EndIf}
   SetOutPath "$TEMP"

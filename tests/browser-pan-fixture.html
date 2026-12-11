@@ -1,0 +1,48 @@
+<!doctype html><html><meta charset="utf-8"><title>Pan a zoomed image</title>
+<style>
+body{margin:16px;font:16px Arial}.viewer{position:relative;display:inline-block;width:214px;height:128px;overflow:hidden;background:#8799ab;cursor:zoom-in;touch-action:none}
+.viewer.zoom{cursor:grab}.viewer.zoom.held{cursor:grabbing}.media{display:block;width:260px;height:160px;pointer-events:auto}.locked{cursor:url('/large.svg'),pointer}
+#drop{width:210px;height:80px;border:1px dashed}.active{outline:2px solid}
+</style>
+<main>
+<div id="photo" class="viewer"><img class="media" src="/large.svg" draggable="false"></div>
+<div id="drawing" class="viewer"><canvas class="media" width="260" height="160"></canvas></div>
+<div id="vector" class="viewer"><svg class="media"><g><rect width="260" height="160" fill="#276783"></rect></g></svg></div>
+<div id="shadow" class="viewer"></div>
+<img id="ordinary" alt="Native draggable image" src="/large.svg" width="85" height="60">
+<a id="link" href="#native" style="cursor:pointer">Link</a>
+<div id="drop">Drop here</div>
+<button id="full" onclick="document.querySelector('#drawing').requestFullscreen()">Fullscreen</button>
+</main>
+<script>
+const host=document.querySelector('#shadow');
+host.attachShadow({mode:'open'}).innerHTML='<style>div{width:214px;height:128px}img{width:260px;height:160px;display:block}</style><div><img src="/large.svg" draggable="false"></div>';
+window.logEvents=[];window.dropData=null;
+window.addFrame=()=>{
+  const frame=document.createElement('iframe');frame.id='nested';frame.title='Same-origin viewer';
+  frame.style.cssText='position:absolute;left:300px;top:355px;width:210px;height:115px;border:0';
+  frame.srcdoc='<style>body{margin:0}main{cursor:grab;height:115px}main:active{cursor:grabbing}canvas{width:210px;height:115px}</style><main><canvas></canvas></main>';
+  document.body.append(frame);
+};
+for(const type of ['dragstart','drop','dragend','pointerdown','pointerup','lostpointercapture'])
+  document.addEventListener(type,e=>logEvents.push({type,id:e.target.id||e.target.tagName,trusted:e.isTrusted}),true);
+document.querySelector('#ordinary').addEventListener('dragstart',e=>e.dataTransfer.setData('text/x-pan-fixture','native-image'));
+const drop=document.querySelector('#drop');
+for(const type of ['dragover','dragenter'])drop.addEventListener(type,e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'});
+drop.addEventListener('drop',e=>{e.preventDefault();window.dropData={id:e.dataTransfer.getData('text/x-pan-fixture'),uri:e.dataTransfer.getData('text/uri-list'),trusted:e.isTrusted}});
+for(const viewer of document.querySelectorAll('.viewer')){
+  const media=viewer.shadowRoot?.querySelector('img')||viewer.querySelector('.media');
+  let down=null, x=0,y=0;
+  function end(){if(!down)return;const id=down.id;down=null;viewer.classList.remove('held');if(viewer.hasPointerCapture(id))viewer.releasePointerCapture(id)}
+  viewer.onpointerdown=e=>{
+    if(e.button!==0)return;
+    if(!viewer.classList.contains('zoom')){viewer.classList.add('zoom');return}
+    down={id:e.pointerId,x:e.clientX-x,y:e.clientY-y};viewer.classList.add('held');viewer.setPointerCapture(e.pointerId);
+  };
+  viewer.onpointermove=e=>{
+    if(!down)return;x=e.clientX-down.x;y=e.clientY-down.y;media.style.transform='translate('+x+'px,'+y+'px)';viewer.dataset.pan=x+','+y;
+  };
+  viewer.onpointerup=end;viewer.onpointercancel=end;viewer.onlostpointercapture=end;
+  window.addEventListener('keydown',e=>{if(e.key==='Escape'){end();viewer.classList.remove('zoom')}});
+}
+</script></html>
